@@ -183,10 +183,10 @@ async function payload(dest) {
     items.push({ from: path.join(runtime, r), to: path.join(dest, to) });
   }
   const appFiles = [];
-  for (const part of ['package.json', 'src', 'LICENSE', path.join('build', 'icon.ico'), path.join('node_modules', 'koffi'), path.join('node_modules', '@koromix', 'koffi-win32-x64')]) {
+  for (const part of ['package.json', 'src', 'LICENSE', 'THIRD-PARTY.md', path.join('build', 'icon.ico'), path.join('node_modules', 'koffi'), path.join('node_modules', '@koromix', 'koffi-win32-x64')]) {
     const full = path.join(appDir, part);
     let st;
-    try { st = await fsp.stat(full); } catch { continue; } // LICENSE may be absent in an older build
+    try { st = await fsp.stat(full); } catch { continue; } // some may be absent in an older build
     if (st.isDirectory()) await walk(appDir, part, appFiles); else appFiles.push(part);
   }
   for (const r of appFiles) items.push({ from: path.join(appDir, r), to: path.join(dest, 'resources', 'app', r) });
