@@ -1,0 +1,291 @@
+const api = window.shellApi;
+const $ = (s) => document.querySelector(s);
+
+// ---- clock
+// What it shows is set in Gnomish Центр: weekday, date, seconds.
+const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
+const dayFmt = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
+const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const secFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+// The DOM is touched only when the text changes (once a minute without seconds), and a new minute
+// eases in; checked each second so sleep/resume and clock changes are picked up.
+let shownTime = '';
+let shownMinute = '';
+let shownDate = null;
+let tickTimer = null;
+function tick() {
+  clearTimeout(tickTimer);
+  const now = new Date();
+  const p = window.PREFS || {};
+  const minute = timeFmt.format(now);
+  const time = p.clockSeconds ? secFmt.format(now) : minute;
+  const date = [p.clockWeekday ? dayFmt.format(now) : '', p.clockDate === false ? '' : dateFmt.format(now)].filter(Boolean).join(' ');
+  if (time !== shownTime || date !== shownDate) {
+    const el = $('#clock .time');
+    const d = $('#clock .date');
+    d.textContent = date;
+    d.hidden = !date;
+    el.textContent = time;
+    if (shownMinute && minute !== shownMinute) { el.classList.remove('tick'); void el.offsetWidth; el.classList.add('tick'); }
+    shownTime = time;
+    shownMinute = minute;
+    shownDate = date;
+  }
+  tickTimer = setTimeout(tick, 1000 - now.getMilliseconds() + 5);
+}
+tick();
+addEventListener('prefs', tick);
+
+// ---- hot corner (Gnomish Центр): watched by the main process. Here only a click right in it is
+// swallowed: it would press the workspace button and undo what the corner has just done.
+const hot = $('#hot-corner');
+const syncHot = () => { hot.hidden = !(window.PREFS && window.PREFS.hotCorner); };
+hot.addEventListener('click', (e) => e.stopPropagation());
+addEventListener('prefs', syncHot);
+syncHot();
+
+// ---- status icons
+// The icon shows how the machine reaches the internet: an Ethernet port for a cable, the Wi-Fi
+// fan for wireless (and anything else), crossed out when there is no connection. Windows says
+// which (main process: network.js); checked on connect/disconnect events and every few seconds,
+// the DOM is touched only when the answer changes.
+let netKey = null;
+async function renderNet() {
+  let c = { kind: 'none', name: '' };
+  try { c = await api.getNetwork(); } catch { /* keep "none" */ }
+  const key = navigator.onLine === false && c.kind !== 'ethernet' ? 'none' : c.kind;
+  if (key === netKey) return;
+  netKey = key;
+  $('#net').innerHTML = key === 'ethernet' ? ICONS.ethernet : key === 'none' ? ICONS.wifiOff : ICONS.wifi;
+  $('#net').title = key === 'none' ? 'Нет подключения' : (key === 'ethernet' ? 'Кабель: ' : key === 'wifi' ? 'Wi-Fi: ' : '') + c.name;
+}
+// While a game or video covers the screen the bar is away (off screen): nobody sees these icons,
+// so nothing is polled (each poll is a call into Windows on the shell's main thread). They are
+// brought up to date the moment the bar comes back.
+let barAway = false;
+api.on('bar:away', (away) => {
+  barAway = away;
+  if (!away) { renderNet(); renderVol(); }
+});
+// Diagnostics: for a few seconds after another app comes forward (a game starting, when the shell
+// used to stutter), the bar's frames are timed; a gap of a quarter second or more goes to the shell's
+// log. Nothing runs outside those few seconds.
+let frameWatchUntil = 0;
+api.on('frames:watch', (ms) => {
+  const running = frameWatchUntil > performance.now();
+  frameWatchUntil = performance.now() + ms;
+  if (running || barAway) return;
+  let last = performance.now(), worst = 0, over = 0;
+  const step = (now) => {
+    const gap = now - last;
+    last = now;
+    if (!document.hidden && !barAway) {
+      if (gap > worst) worst = gap;
+      if (gap >= 250) over++;
+    }
+    if (now < frameWatchUntil && !barAway) requestAnimationFrame(step);
+    else {
+      console.log('frames watched: worst gap ' + Math.round(worst) + 'ms'); // the debug log only
+      if (worst >= 250) api.framesStalled({ worst: Math.round(worst), over });
+    }
+  };
+  requestAnimationFrame(step);
+});
+addEventListener('online', renderNet);
+addEventListener('offline', renderNet);
+renderNet();
+setInterval(() => { if (!barAway) renderNet(); }, 3000);
+// Icons can be switched off one by one in Gnomish Центр.
+const shown = (pref) => !window.PREFS || window.PREFS[pref] !== false;
+const syncNet = () => { $('#net').hidden = !shown('showNetwork'); };
+addEventListener('prefs', syncNet);
+$('#pwr').innerHTML = ICONS.power;
+
+// Volume icon follows the system: crossed out when muted or at zero, hidden with no audio device.
+// Polled, so changes made elsewhere (keyboard keys, other apps) show up too.
+let volIcon = null;
+async function renderVol() {
+  const v = await api.getVolume();
+  const key = !v ? 'none' : (v.muted || v.level === 0 ? 'mute' : 'on');
+  if (key === volIcon) return;
+  volIcon = key;
+  syncVol();
+  $('#vol').innerHTML = key === 'mute' ? ICONS.volumeMute : ICONS.volume;
+}
+function syncVol() { $('#vol').hidden = volIcon === 'none' || !shown('showVolume'); }
+addEventListener('prefs', syncVol);
+renderVol();
+setInterval(() => { if (!barAway) renderVol(); }, 1500);
+
+// Charge of the wireless mouse and headset (main process: battery.js). A sleeping mouse keeps the last
+// level; a headset that is switched off is not shown. Red from the warning level down, unless it is charging.
+function renderCharge(el, icon, what, d) {
+  const show = !!d && !(d.off && icon === 'headphones') && shown(icon === 'mouse' ? 'showMouse' : 'showHeadset');
+  el.hidden = !show;
+  if (!show) { el.classList.remove('open'); return; }
+  if (!el.firstChild) {
+    el.innerHTML = ICONS[icon] + '<span class="model"><span></span></span><span class="n"></span><span class="bolt">' + ICONS.bolt + '</span>';
+  }
+  el.querySelector('.n').textContent = d.level + '%';
+  el.querySelector('.model > span').textContent = d.name;
+  el.classList.toggle('charging', d.charging && !d.off);
+  el.classList.toggle('low', d.level <= ((window.PREFS && window.PREFS.lowCharge) || 15) && !d.charging);
+  el.title = what + ' ' + d.name + ': ' + d.level + ' %' + (d.off ? ' (спит, последнее значение)' : d.charging ? ', заряжается' : '');
+}
+let charges = { mouse: null, headset: null };
+function renderCharges(st) {
+  charges = st;
+  renderCharge($('#charge-mouse'), 'mouse', 'Мышь', st.mouse);
+  renderCharge($('#charge-headset'), 'headphones', 'Наушники', st.headset);
+}
+addEventListener('prefs', () => renderCharges(charges));
+// A click slides the model's name out; it goes back by itself, or with another click.
+const MODEL_SHOWN_MS = 5000;
+let modelTimer = null;
+function showModel(el) {
+  clearTimeout(modelTimer);
+  for (const x of document.querySelectorAll('.charge')) x.classList.toggle('open', x === el && !x.classList.contains('open'));
+  modelTimer = setTimeout(() => document.querySelectorAll('.charge').forEach((x) => x.classList.remove('open')), MODEL_SHOWN_MS);
+}
+for (const el of document.querySelectorAll('.charge')) el.addEventListener('click', () => showModel(el));
+// The microphone, while a program listens to it (main process: audio.js). A click mutes it and back.
+let mic = null;
+function renderMic(st) {
+  mic = st;
+  const el = $('#mic');
+  el.hidden = !st || !st.users.length || !shown('showMic');
+  if (el.hidden) return;
+  if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.mic; }
+  el.classList.toggle('muted', st.muted);
+  el.title = 'Микрофон ' + (st.muted ? 'выключен' : 'включён') + ', его использует: ' + st.users.join(', ') + '. Щелчок — ' + (st.muted ? 'включить' : 'выключить');
+  el.setAttribute('aria-label', el.title);
+}
+$('#mic').addEventListener('click', async () => { const st = await api.setMicMuted(!mic.muted); if (st) renderMic(st); });
+api.on('mic:state', renderMic);
+addEventListener('prefs', () => renderMic(mic));
+api.getMic().then(renderMic).catch(() => {});
+api.on('battery:state', renderCharges);
+api.getBatteries().then(renderCharges).catch(() => {});
+
+if (navigator.getBattery) {
+  navigator.getBattery().then((b) => {
+    const render = () => {
+      // Desktops report a permanently full, charging "battery"; don't show it there.
+      const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
+      $('#bat').hidden = desktop;
+      $('#bat').innerHTML = ICONS.battery(b.level, b.charging);
+      $('#bat').title = Math.round(b.level * 100) + ' %';
+    };
+    ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange'].forEach((e) => b.addEventListener(e, render));
+    render();
+  });
+}
+
+// ---- buttons
+const centerOf = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+$('#activities').addEventListener('click', () => api.toggleOverview());
+$('#clock').addEventListener('click', () => api.openPopover('calendar', centerOf($('#clock'))));
+$('#status').addEventListener('click', () => api.openPopover('quick', centerOf($('#status'))));
+
+api.on('overview:state', (open) => $('#activities').classList.toggle('active', open));
+api.on('popover:state', (kind) => {
+  $('#clock').classList.toggle('active', kind === 'calendar');
+  $('#status').classList.toggle('active', kind === 'quick');
+});
+
+// ---- recording island
+// While the screen is recorded, the clock turns into a pill like the iPhone's Dynamic Island: a
+// pulsing red dot, the running time and a stop button. When the file is saved it says so for a
+// moment (click: show it in Explorer), then shrinks back into the clock.
+const island = $('#island');
+const islandContent = island.querySelector('.ic');
+let islandStatus = 'idle';
+let recStartedAt = 0;
+let recTimer = null;
+let leavingTimer = null;
+
+function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+}
+
+// The island is as wide as what it shows; the width change is the springy animation.
+function fitIsland() { island.style.setProperty('--iw', Math.ceil(islandContent.offsetWidth) + 'px'); }
+
+function islandView(status, st) {
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  switch (status) {
+    case 'starting': return { html: '<span class="dot wait"></span><span class="lbl">Запись…</span>' };
+    case 'recording': return { html: '<span class="dot"></span><span class="t">0:00</span><button class="stop" title="Остановить запись (Ctrl+Shift+Alt+R)" aria-label="Остановить запись">' + ICONS.stop + '</button>', button: true };
+    case 'stopping': return { html: '<span class="spin"></span><span class="lbl">Сохранение…</span>' };
+    case 'saved': return { html: '<span class="ok">' + ICONS.check + '</span><span class="lbl">Запись сохранена</span><span class="sub">Показать</span>' };
+    case 'error': return { html: '<span class="err">' + ICONS.alert + '</span><span class="lbl">' + esc(st.message || 'Ошибка записи') + '</span>' };
+    default: return null;
+  }
+}
+
+let lastRecState = null;
+function renderIsland(st) {
+  lastRecState = st;
+  // "Островок" off in Gnomish Центр: the clock stays (quick settings still shows the recording).
+  const status = window.PREFS && window.PREFS.island === false ? 'idle' : (st && st.status) || 'idle';
+  if (status === islandStatus) return;
+  const was = islandStatus;
+  islandStatus = status;
+  clearInterval(recTimer);
+  recTimer = null;
+  island.className = status;
+
+  const view = islandView(status, st || {});
+  if (!view) {
+    // Back into the clock: shrink to its size while fading out.
+    island.style.setProperty('--iw', $('#clock').offsetWidth + 'px');
+    document.body.classList.add('island-leaving');
+    document.body.classList.remove('island');
+    clearTimeout(leavingTimer);
+    leavingTimer = setTimeout(() => document.body.classList.remove('island-leaving'), 700);
+    return;
+  }
+  if (was === 'idle') {
+    // Grow out of the clock: start exactly at its size, then spring to the content's.
+    island.classList.add('instant');
+    island.style.setProperty('--iw', $('#clock').offsetWidth + 'px');
+    void island.offsetWidth;
+    island.classList.remove('instant');
+  }
+  islandContent.className = 'ic' + (view.button ? ' with-button' : '');
+  islandContent.innerHTML = view.html;
+  void islandContent.offsetWidth;
+  islandContent.classList.add(was === 'idle' ? 'enter' : 'swap');
+  clearTimeout(leavingTimer);
+  document.body.classList.remove('island-leaving');
+  document.body.classList.add('island');
+
+  if (status === 'recording') {
+    recStartedAt = st.startedAt || Date.now();
+    const t = islandContent.querySelector('.t');
+    let last = '';
+    const update = () => {
+      const text = fmtElapsed(Date.now() - recStartedAt);
+      if (text === last) return;
+      const grew = text.length !== last.length;
+      last = text;
+      t.textContent = text;
+      if (grew) fitIsland();
+    };
+    update();
+    recTimer = setInterval(update, 250);
+    islandContent.querySelector('.stop').addEventListener('click', (e) => { e.stopPropagation(); api.recordToggle(); });
+  }
+  fitIsland();
+}
+
+island.addEventListener('click', () => {
+  if (islandStatus === 'saved') api.revealRecording();
+  else if (islandStatus === 'recording') api.openPopover('calendar', centerOf(island)); // still a clock underneath
+});
+
+api.on('rec:state', renderIsland);
+addEventListener('prefs', () => renderIsland(lastRecState));
+api.recordState().then(renderIsland).catch(() => {});

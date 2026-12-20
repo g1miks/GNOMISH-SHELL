@@ -1,0 +1,18 @@
+# dependencies and builds
+node_modules/
+dist/
+
+# npm run preview: pictures with the windows of the computer they were made on
+preview/
+
+# logs and local files
+*.log
+*.log.old
+.env
+.env.*
+.vscode/
+.idea/
+.claude/
+graphify-out/
+Thumbs.db
+desktop.ini

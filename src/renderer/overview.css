@@ -1,0 +1,307 @@
+html.asleep body { display: none; } /* closed: nothing to paint (see sleepSoon in overview.js) */
+body { background: transparent; --open-ms: 340ms; --close-ms: 230ms; --dash-icon: 50px; --app-icon: 72px; }
+
+#bg {
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse at 50% 40%, var(--overview-glow) 0%, var(--overview-bg) 70%);
+  transition: opacity 240ms var(--ease);
+}
+
+/* ------------------------------------------------------------ search */
+#search-wrap {
+  position: fixed; left: 0; right: 0; top: 14px;
+  display: flex; justify-content: center;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--ease-out);
+  z-index: 5;
+}
+#search {
+  pointer-events: auto;
+  width: 320px; height: 36px; border-radius: 18px;
+  background: rgba(255, 255, 255, 0.1);
+  display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  transition: background-color 120ms var(--ease), box-shadow 160ms var(--ease), width 260ms var(--ease-out);
+}
+#search:hover { background: rgba(255, 255, 255, 0.14); }
+#search:focus-within { background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 0 0 2px rgba(53, 132, 228, 0.8); }
+body.mode-search #search { width: 400px; }
+#search-icon { color: var(--fg-dim); transition: color 160ms var(--ease), transform 260ms var(--ease-out); }
+#search:focus-within #search-icon { color: var(--fg); }
+body.mode-search #search-icon { transform: scale(1.12); }
+#search-input {
+  flex: 1; min-width: 0; background: none; border: 0; outline: none;
+  color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--fg);
+}
+#search-input::placeholder { color: var(--fg-faint); }
+
+/* ------------------------------------------------------------ stage + workspace */
+#stage { position: fixed; left: 0; right: 0; }
+
+#workspace {
+  position: absolute;
+  transform-origin: 0 0;
+  /* The corners stay rounded the whole flight. Animating the radius (square at full size) repainted
+     the full-screen wallpaper under it on every frame, on the page's thread — the flight lost frames
+     to it. At full size the card's wallpaper is see-through anyway (pre-open / end of closing). */
+  border-radius: 18px;
+  transition: transform var(--open-ms) var(--ease-out), opacity 200ms var(--ease);
+  will-change: transform;
+}
+/* At rest the layers drop will-change: with it, Chromium keeps them rastered at the scale the
+   flight started from (a window's full size) and shrinks that on the GPU without smoothing, which
+   made the previews jagged and blurry. Without it they are redrawn at their real size. The
+   transitions themselves are still composited. */
+body.settled #workspace, body.settled .win { will-change: auto; }
+#wallpaper {
+  position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
+  background: #3a3a3a center / cover no-repeat;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  transition: box-shadow var(--open-ms) var(--ease), opacity 110ms linear;
+}
+/* At full size the card is the desktop itself: the window is transparent and the real desktop shows
+   through. The card's own wallpaper fades in as it starts to shrink, and out over the last moment of
+   the closing, so it never replaces the real one in a single frame (see createOverview in main.js). */
+body.pre-open #wallpaper { opacity: 0; }
+body.closing #wallpaper { opacity: 0; transition: box-shadow var(--close-ms) var(--ease), opacity 100ms linear calc(var(--close-ms) - 100ms); }
+/* Animated (Wallpaper Engine video) wallpaper. The <video> only decodes (hidden); each frame is
+   copied to a screen-sized canvas, which is what is shown. A 4K video layer in the card, which is
+   scaled every frame while it opens, closes and switches modes, made one frame in ten miss its
+   5 ms slot at 200 Hz; a canvas the size of the screen costs nothing extra. It fades in over the
+   still picture once it has a frame. */
+#wallpaper-video { position: absolute; width: 1px; height: 1px; visibility: hidden; pointer-events: none; }
+#wallpaper-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; transition: opacity 300ms var(--ease); pointer-events: none;
+}
+#wallpaper-canvas.ready { opacity: 1; }
+#windows { position: absolute; inset: 0; }
+#empty-hint { display: none; }
+
+.no-anim, .no-anim * { transition: none !important; }
+
+/* ------------------------------------------------------------ window previews
+   Each preview is sized to its slot; placement (and the fly-in/out over the real window) is a
+   transform only, so it runs on the compositor. */
+.win {
+  position: absolute; left: 0; top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  transition: transform var(--open-ms) var(--ease-out), width var(--open-ms) var(--ease-out),
+    height var(--open-ms) var(--ease-out), opacity 220ms var(--ease);
+  outline: none;
+}
+.win .frame {
+  position: absolute; inset: 0; border-radius: 10px; overflow: hidden;
+  isolation: isolate; /* the picture's z-index stays inside: the app icon and the close button lie over it */
+  background: rgba(30, 30, 30, 0.9);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  transition: box-shadow 160ms var(--ease), transform 200ms var(--ease-out), opacity 200ms var(--ease);
+}
+.win .frame img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
+.win .frame .under { z-index: 0; }
+.win .frame img.thumb.fresh { animation: fadeIn 220ms var(--ease); }
+.win .frame .ph { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(48, 48, 52, 0.95); }
+.win .frame .ph img { width: 50px; height: 50px; opacity: 0.9; }
+.win.minimized .frame { opacity: 0.88; }
+.win.minimized .frame img.thumb { filter: saturate(0.75) brightness(0.85); transition: filter 200ms var(--ease); }
+.win.minimized:hover .frame img.thumb { filter: none; }
+.win:hover .frame, .win.selected .frame {
+  transform: scale(1.025);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.32), 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.win:active .frame { transform: scale(0.99); transition-duration: 80ms; }
+.win.closing-win { opacity: 0; pointer-events: none; }
+.win.fade-out { opacity: 0; }
+.win.closing-win .frame { transform: scale(0.82); }
+
+/* Picked up (see the dragging section of overview.js): it follows the pointer with a short easing
+   and floats above the rest with a deeper shadow; title and close button step aside. */
+.win.dragging {
+  transition: transform 120ms var(--ease-out), width var(--open-ms) var(--ease-out), height var(--open-ms) var(--ease-out);
+  will-change: transform;
+  cursor: grabbing;
+}
+.win.dragging .frame { transform: none; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.32), 0 18px 44px rgba(0, 0, 0, 0.6); }
+.win.dragging :is(.title, .close, .appicon) { opacity: 0 !important; }
+body.dragging-win .win:not(.dragging) { pointer-events: none; }
+body.dragging-win .win:not(.dragging) { will-change: transform; }
+
+.win .appicon {
+  position: absolute; left: 50%; bottom: -25px; width: 50px; height: 50px; margin-left: -25px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
+  pointer-events: none;
+  transition: opacity 200ms var(--ease), transform 220ms var(--ease-out);
+}
+.win:hover .appicon { transform: translateY(4px) scale(1.08); }
+.win .title {
+  position: absolute; left: 50%; top: calc(100% + 28px); transform: translate(-50%, -4px);
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 4px 10px; border-radius: 8px; background: rgba(36, 36, 40, 0.92);
+  font-size: 13px; opacity: 0; pointer-events: none;
+  transition: opacity 160ms var(--ease), transform 200ms var(--ease-out);
+}
+.win:hover .title, .win.selected .title { opacity: 1; transform: translate(-50%, 0); }
+.win .close {
+  position: absolute; right: -12px; top: -12px; width: 28px; height: 28px; border-radius: 50%;
+  background: #3d3d41; display: grid; place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  opacity: 0; transform: scale(0.6);
+  transition: opacity 140ms var(--ease), transform 200ms var(--ease-out), background-color 120ms var(--ease);
+}
+.win .close svg.icon { width: 14px; height: 14px; }
+.win:hover .close, .win.selected .close { opacity: 1; transform: none; }
+.win .close:hover { background: #55555a; transform: scale(1.1); }
+
+/* ------------------------------------------------------------ app grid */
+#app-grid {
+  position: absolute; left: 0; right: 0;
+  opacity: 0; transform: translateY(60px) scale(0.98); pointer-events: none;
+  transition: opacity 240ms var(--ease), transform var(--open-ms) var(--ease-out);
+}
+#pages-viewport { position: absolute; left: 0; right: 0; top: 0; bottom: 34px; overflow: hidden; }
+#pages { display: flex; height: 100%; transition: transform 380ms var(--ease-out); will-change: transform; }
+.page {
+  flex: none; width: 100vw; height: 100%;
+  display: grid; justify-content: center; align-content: center;
+}
+.page.enter .app { animation: appIn 420ms var(--ease-out) backwards; animation-delay: min(calc(var(--i) * 12ms), 360ms); }
+.app {
+  width: var(--cell-w); height: var(--cell-h);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  border-radius: 20px; padding: 10px 6px;
+  transition: background-color 120ms var(--ease);
+}
+.app:hover, .app.selected { background: rgba(255, 255, 255, 0.1); }
+.app:active { background: rgba(255, 255, 255, 0.16); }
+.app .ic { width: var(--app-icon); height: var(--app-icon); display: grid; place-items: center; transition: transform 200ms var(--ease-out); }
+.app:hover .ic, .app.selected .ic { transform: scale(1.07); }
+.app:active .ic { transform: scale(0.94); transition-duration: 80ms; }
+.app .ic img { width: var(--app-icon); height: var(--app-icon); object-fit: contain; animation: fadeIn 200ms var(--ease); }
+.app .ic .fallback { width: calc(var(--app-icon) - 8px); height: calc(var(--app-icon) - 8px); border-radius: 16px; background: linear-gradient(#5b5b63, #43434a); display: grid; place-items: center; color: rgba(255, 255, 255, 0.85); font-size: 28px; font-weight: 700; }
+.app .label {
+  font-size: 13px; text-align: center; line-height: 1.25; max-width: 100%;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+#dots { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 4px; }
+#dots button { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; }
+#dots button::after {
+  content: ""; width: 8px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.3);
+  transition: background-color 150ms var(--ease), width 260ms var(--ease-out);
+}
+#dots button:hover::after { background: rgba(255, 255, 255, 0.55); }
+#dots button.on::after { background: #fff; width: 18px; }
+
+/* ------------------------------------------------------------ search results */
+#results {
+  position: absolute; left: 0; right: 0; top: 0;
+  display: flex; flex-direction: column; align-items: center;
+  opacity: 0; transform: translateY(-16px) scale(0.98); pointer-events: none;
+  transition: opacity 180ms var(--ease), transform 260ms var(--ease-out);
+}
+.results-card {
+  width: min(960px, 86vw); background: rgba(255, 255, 255, 0.07); border-radius: 20px; padding: 12px 14px 14px;
+}
+.results-head { font-weight: 700; color: var(--fg-dim); padding: 2px 6px 8px; font-size: 13px; }
+#results-list { display: flex; flex-wrap: wrap; gap: 4px; }
+#results-list .app { --cell-w: 136px; --cell-h: 142px; }
+#results-list .app.enter { animation: resultIn 300ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 30ms); }
+#no-results { display: none; margin-top: 40px; font-size: 18px; color: var(--fg-dim); font-weight: 700; animation: fadeIn 200ms var(--ease); }
+#results.empty .results-card { display: none; }
+#results.empty #no-results { display: block; }
+
+/* ------------------------------------------------------------ dash */
+#dash {
+  position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 2px;
+  /* --spread: the dock widens while icons swell (set by overview.js), staying centred. */
+  padding: 8px calc(8px + var(--spread, 0) * 1px); border-radius: 26px;
+  background: var(--dash-bg);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--ease-out);
+  z-index: 5;
+}
+#dash-apps { display: flex; gap: 2px; }
+.dash-sep { width: 1px; height: calc(var(--dash-icon) - 4px); background: rgba(255, 255, 255, 0.18); margin: 0 6px; }
+.dash-item {
+  position: relative; width: calc(var(--dash-icon) + 14px); height: calc(var(--dash-icon) + 14px); border-radius: 18px;
+  display: grid; place-items: center;
+  transition: background-color 120ms var(--ease);
+}
+.dash-item.appear { animation: dashIn 360ms var(--ease-out) backwards; }
+/* Hover, as in macOS: the icon under the cursor swells and its neighbours follow in a wave,
+   pushing the icons beside them aside while the dock widens to fit. overview.js drives it with a
+   spring per icon (--mag = scale, --shift = how far the icon is pushed sideways). The swelling is
+   anchored low on the icon but kept so that it never leaves the dock. */
+.dash-item, .dash-sep { transform: translateX(calc(var(--shift, 0) * 1px)); }
+.dash-item > :first-child {
+  transform-origin: 50% 60%;
+  transform: scale(var(--mag, 1));
+}
+.dash-item img { width: var(--dash-icon); height: var(--dash-icon); object-fit: contain; }
+.dash-item .fallback { width: calc(var(--dash-icon) - 4px); height: calc(var(--dash-icon) - 4px); border-radius: 12px; background: linear-gradient(#5b5b63, #43434a); display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.dash-item::after {
+  content: ""; position: absolute; bottom: 1px; left: 50%; width: 0; height: 5px; margin-left: 0;
+  border-radius: 3px; background: #fff; opacity: 0;
+  transition: width 240ms var(--ease-out), margin-left 240ms var(--ease-out), opacity 200ms var(--ease);
+}
+.dash-item.running::after { width: 5px; margin-left: -2.5px; opacity: 1; }
+.dash-item.running.many::after { width: 14px; margin-left: -7px; }
+.grid-button {
+  width: var(--dash-icon); height: var(--dash-icon); border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.12);
+  transition: background-color 160ms var(--ease);
+}
+.grid-button svg.icon { width: 22px; height: 22px; transition: transform 320ms var(--ease-out); }
+#show-apps:hover .grid-button { background: rgba(255, 255, 255, 0.2); }
+body.mode-apps #show-apps .grid-button { background: rgba(255, 255, 255, 0.3); }
+body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
+
+.launch { animation: launchOut 300ms var(--ease-out) forwards; }
+
+#tooltip {
+  position: fixed; padding: 5px 11px; border-radius: 8px; background: rgba(28, 28, 32, 0.96);
+  font-size: 13px; white-space: nowrap; pointer-events: none; opacity: 0;
+  transform: translate(-50%, 6px) scale(0.96);
+  transition: opacity 140ms var(--ease), transform 180ms var(--ease-out), left 160ms var(--ease-out);
+  z-index: 20;
+}
+#tooltip.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ------------------------------------------------------------ context menu */
+#ctxmenu {
+  position: fixed; min-width: 210px; padding: 6px; border-radius: 12px;
+  background: var(--menu-bg); border: 1px solid var(--menu-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); z-index: 30;
+  animation: menuIn 160ms var(--ease-out);
+}
+#ctxmenu button { display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 8px; transition: background-color 100ms var(--ease); }
+#ctxmenu button:hover { background: var(--item-hover); }
+#ctxmenu .sep { height: 1px; background: var(--menu-border); margin: 4px 6px; }
+#ctxmenu .head { padding: 6px 12px 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
+
+/* ------------------------------------------------------------ modes */
+body.mode-apps #app-grid { opacity: 1; transform: none; pointer-events: auto; }
+body.mode-apps #wallpaper { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+body.mode-search #workspace { opacity: 0; pointer-events: none; }
+body.mode-search #results { opacity: 1; transform: none; pointer-events: auto; }
+
+/* opening / closing: the desktop zooms out into the workspace card and every window flies from
+   its real place into the grid (and back on close). */
+body.pre-open #bg, body.closing #bg { opacity: 0; }
+body.pre-open #search-wrap, body.closing #search-wrap { opacity: 0; transform: translateY(-30px); }
+body.pre-open #dash, body.closing #dash { opacity: 0; transform: translate(-50%, 50px); }
+body.pre-open .win.minimized, body.closing .win.minimized,
+body.pre-open .win.nopic, body.closing .win.nopic { opacity: 0; }
+body.pre-open .win :is(.appicon, .title, .close), body.closing .win :is(.appicon, .title, .close) { opacity: 0; }
+body.pre-open #app-grid, body.closing #app-grid { opacity: 0; }
+body.closing #workspace, body.closing .win { transition-duration: var(--close-ms); }
+body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
+body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid { transition-duration: 160ms; }
+
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes appIn { from { opacity: 0; transform: translateY(26px) scale(0.86); } }
+@keyframes resultIn { from { opacity: 0; transform: translateY(10px) scale(0.92); } }
+@keyframes dashIn { from { opacity: 0; transform: scale(0.4); } 60% { transform: scale(1.08); } }
+@keyframes menuIn { from { opacity: 0; transform: scale(0.94); } }
+@keyframes launchOut { to { opacity: 0; transform: scale(1.7); } }

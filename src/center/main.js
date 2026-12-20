@@ -1,0 +1,131 @@
+// Gnomish Центр: installs Gnomish Shell on this computer and customises it.
+//
+// Started from the downloadable folder ("Gnomish Setup.exe") it is the installer (and, once the
+// shell is installed, its settings too); started from the installed copy (Start menu "Gnomish
+// Центр", or "Uninstall" in Windows' installed-apps list) it is the settings app of that copy.
+// Settings are prefs.json, shared with the running shell, which applies every change at once.
+const { app, BrowserWindow, ipcMain, shell, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const prefs = require('../prefs');
+const installer = require('./installer');
+
+const setupMode = !installer.runningInstalled();
+app.setName('Gnomish Центр');
+// Its own profile and single-instance lock (the setup copy and the installed one separately, so
+// the setup can update an installation whose Центр is open: that one is closed for the update).
+app.setPath('userData', path.join(app.getPath('appData'), setupMode ? 'gnomish-setup' : 'gnomish-center'));
+app.setAppUserModelId(installer.AUMID);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+const icon = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'build', 'icon.ico'));
+let win = null;
+let busy = false; // installing / removing: the window cannot be closed meanwhile
+const alive = () => win && !win.isDestroyed();
+const send = (ch, payload) => { if (alive()) win.webContents.send(ch, payload); };
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1000,
+    height: 680,
+    minWidth: 820,
+    minHeight: 560,
+    frame: false,
+    show: false,
+    backgroundColor: '#222226',
+    title: 'Gnomish Центр',
+    icon,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  win.on('maximize', () => send('center:maximized', true));
+  win.on('unmaximize', () => send('center:maximized', false));
+  win.on('close', (e) => { if (busy) e.preventDefault(); });
+  win.on('closed', () => { win = null; });
+}
+
+app.on('second-instance', () => {
+  if (!alive()) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+app.on('window-all-closed', () => app.quit());
+
+// ---------------------------------------------------------------- settings
+const pagePrefs = prefs.forPage;
+ipcMain.handle('prefs:get', () => pagePrefs(prefs.read()));
+ipcMain.handle('prefs:set', (_e, patch) => pagePrefs(prefs.write(patch || {})));
+
+// ---------------------------------------------------------------- installation
+ipcMain.handle('center:info', async () => {
+  const [running, autostart] = await Promise.all([installer.shellRunning(), installer.autostartEnabled()]);
+  return {
+    setupMode,
+    uninstallRequested: process.argv.includes('--uninstall'),
+    sandbox: !!installer.SANDBOX,
+    version: installer.sourceVersion(),
+    installed: installer.installed(),
+    target: installer.paths().dir,
+    shellRunning: running,
+    autostart,
+    desktopShortcut: installer.desktopShortcut(),
+    accents: prefs.ACCENTS,
+    defaults: prefs.DEFAULTS,
+    recordings: path.join(app.getPath('videos'), 'Записи экрана'),
+    reducedMotion: false,
+    systemLang: installer.systemLang(),
+  };
+});
+
+async function guarded(fn) {
+  busy = true;
+  try { return { ok: true, result: await fn() }; } catch (e) {
+    console.error(e);
+    return { ok: false, error: String((e && e.message) || e) };
+  } finally { busy = false; }
+}
+
+ipcMain.handle('center:install', (_e, opts) => guarded(() => installer.install(opts || {}, (p) => send('center:progress', p))));
+ipcMain.handle('center:uninstall', (_e, opts) => guarded(() => installer.uninstall(opts || {}, (p) => send('center:progress', p))));
+ipcMain.handle('center:autostart', (_e, on) => guarded(() => installer.setAutostart(!!on)));
+ipcMain.handle('center:launch', () => installer.launchShell());
+ipcMain.handle('center:restart', () => guarded(async () => {
+  await installer.stopShells(installer.SANDBOX ? installer.paths().dir : null);
+  return installer.launchShell();
+}));
+ipcMain.handle('center:open', (_e, what) => {
+  if (what === 'recordings') {
+    const dir = path.join(app.getPath('videos'), 'Записи экрана');
+    fs.mkdirSync(dir, { recursive: true });
+    return shell.openPath(dir);
+  }
+  if (what === 'install') return shell.openPath(installer.paths().dir);
+  if (what === 'windows-animations') return shell.openExternal('ms-settings:easeofaccess-visualeffects');
+  return null;
+});
+ipcMain.handle('center:window', (_e, action) => {
+  if (!alive()) return null;
+  if (action === 'minimize') win.minimize();
+  if (action === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  if (action === 'close' && !busy) win.destroy();
+  return win.isMaximized();
+});
+
+// The shell starting or stopping is shown in the app (the "not running" banner).
+let lastRunning = null;
+async function pollShell() {
+  if (!alive()) return;
+  const running = await installer.shellRunning().catch(() => false);
+  if (running !== lastRunning) { lastRunning = running; send('center:shell', running); }
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  prefs.watch((p) => send('prefs:changed', pagePrefs(p)));
+  setInterval(pollShell, 3000);
+});

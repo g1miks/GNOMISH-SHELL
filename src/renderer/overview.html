@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="overview.css">
+</head>
+<body class="mode-windows pre-open">
+  <div id="bg"></div>
+
+  <div id="search-wrap">
+    <label id="search"><span id="search-icon"></span><input id="search-input" placeholder="Введите для поиска" spellcheck="false" autocomplete="off"></label>
+  </div>
+
+  <div id="stage">
+    <div id="workspace"><div id="wallpaper"><video id="wallpaper-video" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback></video><canvas id="wallpaper-canvas"></canvas></div><div id="windows"></div><div id="empty-hint"></div></div>
+    <div id="app-grid">
+      <div id="pages-viewport"><div id="pages"></div></div>
+      <div id="dots"></div>
+    </div>
+    <div id="results"><div class="results-card"><div class="results-head">Приложения</div><div id="results-list"></div></div><div id="no-results">Ничего не найдено</div></div>
+  </div>
+
+  <div id="dash">
+    <div id="dash-apps"></div>
+    <div class="dash-sep"></div>
+    <button id="show-apps" class="dash-item" aria-label="Показать приложения"><span class="dash-icon grid-button"></span></button>
+  </div>
+  <div id="tooltip"></div>
+  <div id="ctxmenu" hidden></div>
+
+<script src="icons.js"></script>
+<script src="prefs.js"></script>
+<script src="overview.js"></script>
+</body>
+</html>

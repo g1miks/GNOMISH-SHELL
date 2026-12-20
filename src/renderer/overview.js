@@ -1,0 +1,1343 @@
+const api = window.shellApi;
+const $ = (s) => document.querySelector(s);
+const body = document.body;
+const BAR_H = 0; // the overview window already starts below the top bar
+
+const state = {
+  open: false,
+  mode: 'windows',          // windows | apps | search
+  modeBeforeSearch: 'windows',
+  windows: [],              // [{hwnd,title,exe,minimized,icon}] topmost first
+  thumbs: {},               // hwnd -> {url,w,h}
+  catalog: [],
+  favorites: [],
+  page: 0,
+  pages: [],                // arrays of apps per page
+  cols: 6,
+  selected: -1,
+  results: [],
+};
+let geom = null;
+const byId = new Map();
+const byExe = new Map();
+
+// ================================================================ icons (lazy, cached, 4 at a time)
+// Icons are requested at the exact size they are drawn (CSS size x screen scale) and resized
+// once, with a high-quality filter, by the main process: no blurry browser downscaling.
+const DPR = window.devicePixelRatio || 1;
+const GRID_ICON = Math.round(72 * DPR);   // search results
+// Sizes chosen in Gnomish Центр.
+const DOCK = { small: 40, medium: 50, large: 60 };
+const GRID = {
+  small: { icon: 56, w: 124, h: 122, cols: 10, rows: 6 },
+  medium: { icon: 72, w: 152, h: 142, cols: 8, rows: 5 },
+  large: { icon: 92, w: 184, h: 168, cols: 7, rows: 4 },
+};
+const dockSize = () => DOCK[window.PREFS && window.PREFS.dockSize] || DOCK.medium;
+const gridSize = () => GRID[window.PREFS && window.PREFS.gridSize] || GRID.medium;
+const dashIcon = () => Math.round(dockSize() * 1.52 * DPR); // it swells to ~1.5 under the cursor
+const gridIcon = () => Math.round(gridSize().icon * DPR);
+const iconCache = new Map();              // "id@px" -> data URL | null
+const iconWaits = new Map();
+const iconQueue = [];
+let iconActive = 0;
+
+function requestIcon(id, px = GRID_ICON) {
+  const key = id + '@' + px;
+  if (iconCache.has(key)) return Promise.resolve(iconCache.get(key));
+  if (iconWaits.has(key)) return iconWaits.get(key);
+  const p = new Promise((resolve) => { iconQueue.push({ id, px, key, resolve }); pumpIcons(); });
+  iconWaits.set(key, p);
+  return p;
+}
+function pumpIcons() {
+  while (iconActive < 4 && iconQueue.length) {
+    const { id, px, key, resolve } = iconQueue.shift();
+    iconActive++;
+    api.appIcon(id, px).catch(() => null).then((url) => {
+      iconActive--;
+      iconCache.set(key, url);
+      iconWaits.delete(key);
+      if (url) document.querySelectorAll('[data-icon-key]').forEach((el) => { if (el.dataset.iconKey === key) setIconImg(el, url); });
+      resolve(url);
+      pumpIcons();
+    });
+  }
+}
+function setIconImg(el, url) {
+  el.textContent = '';
+  const img = document.createElement('img');
+  img.src = url;
+  img.draggable = false;
+  el.appendChild(img);
+}
+// An icon slot: the real icon when known, otherwise a lettered tile that is swapped once it loads.
+function iconSlot(id, name, directUrl, px = GRID_ICON) {
+  const el = document.createElement('span');
+  el.className = 'ic';
+  const key = id + '@' + px;
+  const url = directUrl || (id && iconCache.get(key));
+  if (url) { setIconImg(el, url); return el; }
+  const fb = document.createElement('span');
+  fb.className = 'fallback';
+  fb.textContent = (name || '?').trim().charAt(0).toUpperCase();
+  el.appendChild(fb);
+  if (id) { el.dataset.iconKey = key; requestIcon(id, px); }
+  return el;
+}
+
+// ================================================================ geometry
+function geometry() {
+  const W = innerWidth, H = innerHeight;
+  const stageTop = BAR_H + 14 + 36 + 22;
+  const stageH = H - stageTop - (14 + dockSize() + 30 + 22); // the dock: an icon and 15 px on each side of it
+  const aspect = W / H;
+  let wh = stageH, ww = wh * aspect;
+  if (ww > W * 0.9) { ww = W * 0.9; wh = ww / aspect; }
+  const big = { x: (W - ww) / 2, y: 0, w: ww, h: wh };
+  const smallH = Math.max(70, Math.round(stageH * 0.15));
+  const s = smallH / wh;
+  const small = { x: (W - ww * s) / 2, y: 0, w: ww * s, h: smallH, s };
+  return { W, H, stageTop, stageH, big, small };
+}
+
+function applyGeometry() {
+  geom = geometry();
+  const st = $('#stage');
+  st.style.top = geom.stageTop + 'px';
+  st.style.height = geom.stageH + 'px';
+  const ws = $('#workspace');
+  Object.assign(ws.style, { left: geom.big.x + 'px', top: '0px', width: geom.big.w + 'px', height: geom.big.h + 'px' });
+  const grid = $('#app-grid');
+  grid.style.top = geom.small.h + 26 + 'px';
+  grid.style.height = geom.stageH - geom.small.h - 26 + 'px';
+  if (typeof layoutStill === 'function') layoutStill();
+}
+
+function setWorkspaceTransform(kind) {
+  const ws = $('#workspace');
+  const { big, small } = geom;
+  if (kind === 'full') {
+    const k = geom.W / big.w;
+    ws.style.transform = `translate(${-big.x}px, ${-geom.stageTop}px) scale(${k})`;
+  } else if (kind === 'small') {
+    ws.style.transform = `translate(${small.x - big.x}px, 0px) scale(${small.s})`;
+  } else {
+    ws.style.transform = 'none';
+  }
+}
+
+// ================================================================ modes
+function setMode(mode) {
+  if (mode !== 'windows' && drag) endDrag();
+  if (mode === 'search' && state.mode !== 'search') state.modeBeforeSearch = state.mode;
+  if (state.open && mode !== state.mode && typeof sampleFrames === 'function') sampleFrames(`mode ${state.mode}->${mode}`, 900);
+  state.mode = mode;
+  body.classList.toggle('mode-windows', mode === 'windows');
+  body.classList.toggle('mode-apps', mode === 'apps');
+  body.classList.toggle('mode-search', mode === 'search');
+  if (!body.classList.contains('pre-open') && !body.classList.contains('closing')) {
+    setWorkspaceTransform(mode === 'apps' ? 'small' : 'normal');
+  }
+  if (mode === 'apps') {
+    if (!state.pages.length) renderGrid();
+    goPage(0);
+    if (!body.classList.contains('pre-open')) animateGridPage();
+  }
+  state.selected = mode === 'search' ? 0 : -1;
+  renderSelection();
+}
+
+// ================================================================ windows
+// The window's own shape (known the moment the overview opens and the same as its picture's), so
+// previews arriving a little later do not change the layout while everything is still flying in.
+// A minimized window has no rect: its last picture decides.
+function aspectOf(w) {
+  const t = state.thumbs[w.hwnd];
+  const a = w.rect ? w.rect.w / w.rect.h : t ? t.w / t.h : 1.6;
+  return Number.isFinite(a) && a > 0 ? Math.max(0.45, Math.min(3, a)) : 1.6;
+}
+
+function layoutWindows(items, W, H) {
+  const n = items.length;
+  const out = new Map();
+  if (!n) return out;
+  const pad = Math.max(24, W * 0.035), gapX = 34, gapY = 72;
+  let best = null;
+  for (let rows = 1; rows <= n; rows++) {
+    const per = Math.ceil(n / rows);
+    const rowsArr = [];
+    for (let i = 0; i < n; i += per) rowsArr.push(items.slice(i, i + per));
+    if (rowsArr.length !== rows) continue;
+    let h = (H - 2 * pad - (rows - 1) * gapY) / rows;
+    for (const r of rowsArr) {
+      const sumA = r.reduce((s, it) => s + it.aspect, 0);
+      h = Math.min(h, (W - 2 * pad - (r.length - 1) * gapX) / sumA);
+    }
+    h = Math.min(h, H * 0.62);
+    if (!best || h > best.h + 0.5) best = { h, rowsArr };
+  }
+  const { h, rowsArr } = best;
+  const totalH = rowsArr.length * h + (rowsArr.length - 1) * gapY;
+  let y = (H - totalH) / 2 - 12;
+  for (const r of rowsArr) {
+    const rowW = r.reduce((s, it) => s + it.aspect * h, 0) + (r.length - 1) * gapX;
+    let x = (W - rowW) / 2;
+    for (const it of r) {
+      const w = it.aspect * h;
+      out.set(it.hwnd, { x, y, w, h });
+      x += w + gapX;
+    }
+    y += h + gapY;
+  }
+  return out;
+}
+
+function makeWin(w) {
+  const el = document.createElement('div');
+  el.className = 'win';
+  el.dataset.hwnd = w.hwnd;
+  el.innerHTML = '<div class="frame"></div><img class="appicon" draggable="false"><div class="title"></div><button class="close" aria-label="Закрыть"></button>';
+  el.querySelector('.close').innerHTML = ICONS.close;
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('.close')) { e.stopPropagation(); closeWin(w.hwnd); return; }
+    api.activateWindow(w.hwnd);
+  });
+  el.addEventListener('pointerdown', (e) => onWinPointerDown(e, el));
+  el.addEventListener('auxclick', (e) => { if (e.button === 1) closeWin(w.hwnd); });
+  el.addEventListener('mouseenter', () => { state.selected = -1; renderSelection(); });
+  return el;
+}
+
+function updateWin(el, w) {
+  const frame = el.querySelector('.frame');
+  const t = state.thumbs[w.hwnd];
+  // Minimized windows show their last captured frame when there is one.
+  const want = t ? 'thumb' : 'ph';
+  if (want === 'thumb' && frame.dataset.kind === 'thumb') {
+    // Fresher picture for a window that already shows one: decode it off-screen, then swap
+    // the source in place — no removal, no fade, so the preview never blinks.
+    if (frame.dataset.src !== t.url) {
+      const url = t.url;
+      frame.dataset.src = url;
+      const pre = new Image();
+      pre.src = url;
+      pre.decode().catch(() => {}).then(() => {
+        const img = frame.querySelector('img.thumb');
+        if (img && frame.dataset.src === url) img.src = url;
+      });
+    }
+  } else if (frame.dataset.kind !== want) {
+    if (want === 'thumb') {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.src = t.url;
+      img.draggable = false;
+      frame.dataset.src = t.url;
+      frame.dataset.kind = want;
+      const put = () => {
+        if (img.isConnected || frame.dataset.kind !== 'thumb') return;
+        if (frame.dataset.src !== t.url) img.src = frame.dataset.src; // a newer one came meanwhile
+        // Fades in only when it replaces a placeholder after the overview is already open; the
+        // placeholder stays under it until then (no see-through moment).
+        if (el.dataset.shown) img.classList.add('fresh');
+        for (const c of [...frame.children]) if (c !== img) c.classList.add('under');
+        frame.appendChild(img);
+        if (img.classList.contains('fresh')) setTimeout(() => { for (const c of [...frame.children]) if (c !== img) c.remove(); }, 260);
+        else for (const c of [...frame.children]) if (c !== img) c.remove();
+      };
+      // Decoded off the page's thread first: a big picture decoded while drawing stalls the flight.
+      if (el.dataset.shown) img.decode().catch(() => {}).then(put); else put();
+    } else {
+      frame.textContent = '';
+      const ph = document.createElement('div');
+      ph.className = 'ph';
+      if (w.icon) { const i = document.createElement('img'); i.src = w.icon; ph.appendChild(i); }
+      frame.appendChild(ph);
+    }
+    frame.dataset.kind = want;
+  }
+  el.dataset.shown = '1'; // from now on, a thumbnail replacing a placeholder may fade in
+  // No picture yet: it does not fly from the window's real place (a gray card over the whole screen
+  // for a game), it fades in at its slot instead, as a minimized window does.
+  el.classList.toggle('nopic', !t && !w.minimized);
+  const ai = el.querySelector('.appicon');
+  if (w.icon) { if (ai.getAttribute('src') !== w.icon) ai.src = w.icon; ai.hidden = false; } else ai.hidden = true;
+  el.querySelector('.title').textContent = w.title;
+  el.classList.toggle('minimized', !!w.minimized);
+}
+
+// Previews are sized to their slot and moved only with transforms (composited, no relayout).
+// 'real' puts each one over its actual window: with the workspace zoomed to full screen
+// (open/close), workspace-local = screen / k, so the previews fly between the windows and the grid.
+function placeWin(el, where) {
+  const p = el._layout;
+  if (!p) return;
+  if (where === 'real' && el._real && !el.classList.contains('nopic')) {
+    const r = el._real;
+    el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / p.w}, ${r.h / p.h})`;
+  } else if (where === 'real') {
+    el.style.transform = `translate(${p.x}px, ${p.y + 40}px) scale(0.9)`; // minimized: fades in from below
+  } else {
+    el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+  }
+}
+
+function placeAll(where) {
+  for (const el of $('#windows').children) placeWin(el, where);
+}
+
+// While previews sit on top of each other (flying to/from their real places) they must stack
+// like the real windows: state.windows is topmost-first, so the first one gets the highest z.
+function applyStacking(target = 0) {
+  const n = state.windows.length;
+  state.windows.forEach((w, i) => {
+    const el = $('#windows').querySelector(`.win[data-hwnd="${w.hwnd}"]`);
+    if (!el) return;
+    el.style.zIndex = w.hwnd === target ? n + 10 : n - i;
+  });
+}
+
+// Closing: the window being switched to (or returned to) flies onto its real place on top;
+// every other preview fades out instead of piling up over it.
+function closeFlight(target) {
+  applyStacking(target);
+  for (const el of $('#windows').children) {
+    el.classList.toggle('fade-out', Number(el.dataset.hwnd) !== target);
+  }
+  placeAll('real');
+}
+
+// Each preview's resting width in device pixels, so the main process can scale the window picture
+// to exactly that once, with a good filter, instead of the browser shrinking a bigger one.
+let lastSlots = '';
+function reportSlots(pos) {
+  const slots = {};
+  for (const [hwnd, p] of pos) slots[hwnd] = Math.round(p.w * DPR);
+  const key = JSON.stringify(slots);
+  if (key === lastSlots) return;
+  lastSlots = key;
+  api.thumbSlots(slots);
+}
+
+function renderWindows(where =body.classList.contains('closing') || body.classList.contains('pre-open') ? 'real' : 'layout') {
+  const cont = $('#windows');
+  const list = orderedWindows();
+  const pos = layoutWindows(list.map((w) => ({ hwnd: w.hwnd, aspect: aspectOf(w) })), geom.big.w, geom.big.h);
+  const k = geom.W / geom.big.w;
+  const keep = new Set();
+  for (const w of list) {
+    keep.add(String(w.hwnd));
+    let el = cont.querySelector(`.win[data-hwnd="${w.hwnd}"]`);
+    if (!el) { el = makeWin(w); cont.appendChild(el); }
+    updateWin(el, w);
+    const p = pos.get(w.hwnd);
+    el._layout = p;
+    el._real = w.rect ? { x: w.rect.x / k, y: w.rect.y / k, w: w.rect.w / k, h: w.rect.h / k } : null;
+    el.style.width = p.w + 'px';
+    el.style.height = p.h + 'px';
+    if (el !== drag?.el || !drag.active) placeWin(el, where);
+  }
+  for (const el of [...cont.children]) if (!keep.has(el.dataset.hwnd)) el.remove();
+  reportSlots(pos);
+  if (!body.classList.contains('closing')) {
+    for (const el of cont.children) el.classList.remove('fade-out');
+    applyStacking();
+  }
+}
+
+async function closeWin(hwnd) {
+  const el = document.querySelector(`.win[data-hwnd="${hwnd}"]`);
+  if (el) el.classList.add('closing-win');
+  state.windows = await api.closeWindow(hwnd);
+  renderWindows();
+  renderDash();
+}
+
+// ================================================================ dragging previews
+// A preview can be picked up: it shrinks a little and follows the pointer (with a short easing, so
+// it glides rather than jitters), the others glide aside to make room as it passes over them, and
+// on release it settles into its new slot. The order made this way is kept between openings; new
+// windows come first, as the topmost ones did.
+var winOrder = (() => { try { return JSON.parse(localStorage.getItem('winOrder') || '[]'); } catch { return []; } })();
+function orderedWindows() {
+  if (!winOrder || !winOrder.length) return state.windows;
+  const idx = new Map(winOrder.map((h, i) => [h, i]));
+  const fresh = state.windows.filter((w) => !idx.has(w.hwnd));
+  const known = state.windows.filter((w) => idx.has(w.hwnd)).sort((a, b) => idx.get(a.hwnd) - idx.get(b.hwnd));
+  return fresh.concat(known);
+}
+function saveOrder(list) {
+  winOrder = list.map((w) => w.hwnd);
+  try { localStorage.setItem('winOrder', JSON.stringify(winOrder)); } catch { /* full or disabled */ }
+}
+
+var drag = null; // var: setMode/renderWindows may run before this line
+let suppressClickUntil = 0;
+const DRAG_START_PX = 6;
+const winEl = (hwnd) => $('#windows').querySelector(`.win[data-hwnd="${hwnd}"]`);
+function wsPoint(x, y) {
+  const r = $('#workspace').getBoundingClientRect();
+  const s = r.width / geom.big.w;
+  return { x: (x - r.left) / s, y: (y - r.top) / s };
+}
+function onWinPointerDown(e, el) {
+  if (e.button !== 0 || e.target.closest('.close') || state.mode !== 'windows' || !state.open
+    || body.classList.contains('closing') || body.classList.contains('pre-open')) return;
+  drag = { el, hwnd: Number(el.dataset.hwnd), id: e.pointerId, sx: e.clientX, sy: e.clientY, active: false, cool: 0 };
+}
+function beginDrag() {
+  const { el } = drag;
+  const p = el._layout;
+  const pt = wsPoint(drag.sx, drag.sy);
+  drag.active = true;
+  drag.fx = Math.max(0, Math.min(1, (pt.x - p.x) / p.w)); // grab point, as a fraction of the preview
+  drag.fy = Math.max(0, Math.min(1, (pt.y - p.y) / p.h));
+  unsettle();
+  hideTooltip();
+  state.selected = -1;
+  renderSelection();
+  el.classList.add('dragging');
+  el.style.zIndex = 1000;
+  body.classList.add('dragging-win');
+  try { el.setPointerCapture(drag.id); } catch { /* pointer already gone */ }
+}
+function moveDrag(x, y) {
+  const { el } = drag;
+  const p = el._layout;
+  const pt = wsPoint(x, y);
+  const s = Math.max(0.55, Math.min(0.85, 420 / p.w));
+  el.style.transform = `translate(${pt.x - drag.fx * p.w * s}px, ${pt.y - drag.fy * p.h * s}px) scale(${s})`;
+  // Over another preview (its middle, so neighbours do not flip back and forth at the edges): take
+  // its place. The others then glide to their new slots.
+  const now = performance.now();
+  if (now < drag.cool) return;
+  const list = orderedWindows();
+  const over = list.find((w) => {
+    if (w.hwnd === drag.hwnd) return false;
+    const r = winEl(w.hwnd)?._layout;
+    return r && pt.x > r.x + r.w * 0.15 && pt.x < r.x + r.w * 0.85 && pt.y > r.y && pt.y < r.y + r.h;
+  });
+  if (!over) return;
+  const from = list.findIndex((w) => w.hwnd === drag.hwnd);
+  const to = list.indexOf(over);
+  const next = list.slice();
+  next.splice(to, 0, ...next.splice(from, 1));
+  saveOrder(next);
+  drag.cool = now + 250;
+  renderWindows('layout');
+  moveDrag(x, y); // its own slot may have changed size
+}
+function endDrag(cancelled = false) {
+  const d = drag;
+  drag = null;
+  if (!d || !d.active) return;
+  d.el.classList.remove('dragging');
+  body.classList.remove('dragging-win');
+  try { d.el.releasePointerCapture(d.id); } catch { /* released already */ }
+  if (cancelled) return;
+  suppressClickUntil = performance.now() + 120; // the click that ends a drag does not open the window
+  placeWin(d.el, 'layout');
+  // Stays above its neighbours while it settles, then stacks like the real windows again.
+  setTimeout(() => { if (!drag && state.open && !body.classList.contains('closing')) applyStacking(); }, 380);
+  settleSoon();
+}
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.active) {
+    if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < DRAG_START_PX) return;
+    beginDrag();
+  }
+  moveDrag(e.clientX, e.clientY);
+});
+addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.id) endDrag(); });
+addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) endDrag(); });
+addEventListener('click', (e) => {
+  if (performance.now() < suppressClickUntil) { e.stopPropagation(); e.preventDefault(); suppressClickUntil = 0; }
+}, true);
+
+// ================================================================ dash
+// Which running windows belong to an app: by exe path, or for packaged apps by the
+// package folder (…\WindowsApps\<Name>_<ver>_<arch>__<publisher>\…).
+const matchers = new Map();
+function matcherFor(app) {
+  if (matchers.has(app.id)) return matchers.get(app.id);
+  let fn = null;
+  if (app.exe) {
+    const e = app.exe.toLowerCase();
+    fn = (x) => x === e;
+  } else if (app.aumid) {
+    const fam = app.aumid.split('!')[0].toLowerCase();
+    const i = fam.lastIndexOf('_');
+    if (i > 0) {
+      const name = fam.slice(0, i), pub = fam.slice(i + 1);
+      fn = (x) => x.includes('\\windowsapps\\' + name + '_') && x.includes('__' + pub + '\\');
+    }
+  }
+  matchers.set(app.id, fn);
+  return fn;
+}
+function winsForApp(app) {
+  const fn = app && matcherFor(app);
+  return fn ? state.windows.filter((w) => w.exe && fn(w.exe.toLowerCase())) : [];
+}
+function appForExe(exeLower) {
+  if (byExe.has(exeLower)) return byExe.get(exeLower);
+  if (!exeLower.includes('\\windowsapps\\')) return null;
+  return state.catalog.find((a) => a.aumid && matcherFor(a) && matcherFor(a)(exeLower)) || null;
+}
+
+function friendlyName(w) {
+  const parts = w.title.split(/\s[—–-]\s/);
+  if (parts.length > 1) return parts[parts.length - 1];
+  return w.exe ? w.exe.split('\\').pop().replace(/\.exe$/i, '') : w.title;
+}
+
+function dashEntries() {
+  const used = new Set();
+  const entries = [];
+  for (const id of state.favorites) {
+    const a = byId.get(id);
+    if (!a) continue;
+    const wins = winsForApp(a);
+    wins.forEach((w) => used.add(w.hwnd));
+    entries.push({ app: a, name: a.name, wins, fav: true });
+  }
+  const rest = new Map();
+  for (const w of state.windows) {
+    if (used.has(w.hwnd) || !w.exe) continue;
+    const exe = w.exe.toLowerCase();
+    const a = appForExe(exe);
+    const key = a ? a.id : 'exe:' + exe;
+    if (!rest.has(key)) rest.set(key, { app: a, name: a ? a.name : friendlyName(w), wins: [], fav: false, icon: w.icon });
+    rest.get(key).wins.push(w);
+  }
+  return entries.concat([...rest.values()]);
+}
+
+let dashKeys = null; // keys shown last time: items that are new this time pop in
+function renderDash() {
+  const cont = $('#dash-apps');
+  cont.textContent = '';
+  const keys = new Set();
+  const entries = dashEntries();
+  // Smaller when there are more icons than fit (the last one is the app grid's button).
+  dockIcon = Math.max(24, Math.min(dockSize(), Math.floor((innerWidth - 90) / (entries.length + 1)) - 16));
+  dock.style.setProperty('--dash-icon', dockIcon + 'px');
+  const px = dashIcon();
+  for (const e of entries) {
+    const key = e.app ? e.app.id : 'exe:' + (e.wins[0] && e.wins[0].exe);
+    keys.add(key);
+    const b = document.createElement('button');
+    b.className = 'dash-item';
+    if (dashKeys && !dashKeys.has(key)) b.classList.add('appear');
+    if (e.wins.length) b.classList.add('running');
+    if (e.wins.length > 1) b.classList.add('many');
+    const slot = iconSlot(e.app ? e.app.id : null, e.name, e.app ? null : e.icon, px);
+    slot.className = '';
+    b.appendChild(slot);
+    b.addEventListener('click', (ev) => {
+      if (ev.ctrlKey && e.app) { launchEffect(b); return api.launchApp(e.app.id); }
+      if (e.wins.length) return api.activateWindow(e.wins[0].hwnd);
+      if (e.app) { launchEffect(b); api.launchApp(e.app.id); }
+    });
+    b.addEventListener('auxclick', (ev) => { if (ev.button === 1 && e.app) api.launchApp(e.app.id); });
+    b.addEventListener('contextmenu', (ev) => { ev.preventDefault(); hideTooltip(); appMenu(ev, e.app, e.wins, e.name); });
+    b.addEventListener('mouseenter', () => showTooltip(b, e.name));
+    b.addEventListener('mouseleave', hideTooltip);
+    cont.appendChild(b);
+  }
+  dashKeys = keys;
+}
+
+// The icon that was launched swells and fades while the overview closes.
+function launchEffect(el) {
+  const ic = el.querySelector('img, .fallback');
+  if (!ic) return;
+  ic.classList.remove('launch');
+  void ic.offsetWidth;
+  ic.classList.add('launch');
+}
+
+function showTooltip(anchor, text) {
+  const t = $('#tooltip');
+  const r = anchor.getBoundingClientRect();
+  const pushed = parseFloat(anchor.style.getPropertyValue('--shift')) || 0; // dock wave: icon is displaced
+  t.textContent = text;
+  t.style.left = r.left + r.width / 2 - pushed + 'px';
+  t.style.top = r.top - 40 + 'px';
+  t.classList.add('on');
+}
+function hideTooltip() { $('#tooltip').classList.remove('on'); }
+
+// ================================================================ dock hover wave
+// The icon under the cursor swells and rises; the ones next to it follow, less and less with
+// distance (a gaussian). Every icon has its own spring, so it all glides with the mouse and
+// settles with a small, soft overshoot. As in macOS, swelling icons push their neighbours aside
+// and the dock widens (kept centred); icons never overlap.
+const WAVE = { peak: 0.5, sigma: 0.97, press: 0.88, stiffness: 330, damping: 0.78 }; // sigma: in icons
+let dockIcon = DOCK.medium; // as drawn now (renderDash)
+// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Центр.
+const reduceMotion = { get matches() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion'); } };
+const dock = $('#dash');
+const dockSprings = new WeakMap(); // item -> { s, v, sh }  (scale, its velocity, sideways push)
+let dockMouseX = null;             // cursor x while over the dock, else null
+let dockHover = null;              // item under the cursor
+let dockRaf = 0;
+let dockLast = 0;
+
+const dockItems = () => dock.querySelectorAll('.dash-item');
+function springOf(el) {
+  let st = dockSprings.get(el);
+  if (!st) { st = { s: 1, v: 0, sh: 0 }; dockSprings.set(el, st); }
+  return st;
+}
+function stepSpring(cur, vel, target, dt) {
+  const c = 2 * WAVE.damping * Math.sqrt(WAVE.stiffness);
+  vel += (WAVE.stiffness * (target - cur) - c * vel) * dt;
+  return [cur + vel * dt, vel];
+}
+
+function dockFrame(now) {
+  dockRaf = 0;
+  const dt = Math.min(0.033, (now - dockLast) / 1000) || 0.016;
+  dockLast = now;
+  const wave = dockMouseX !== null && !reduceMotion.matches && !(window.PREFS && window.PREFS.dockZoom === false);
+  const cell = dockIcon + 14, sigma = WAVE.sigma * cell;
+  let moving = false;
+  // Items and the separator, in order; the separator is pushed like an icon but never swells.
+  const parts = [...dock.querySelectorAll('.dash-item, .dash-sep')];
+  const extra = []; // how much wider each part has become
+  let total = 0;
+  for (const el of parts) {
+    const st = springOf(el);
+    if (el.classList.contains('dash-sep')) { extra.push(0); continue; }
+    let tS = 1;
+    if (wave) {
+      // Distance to the icon's resting centre (what is measured is displaced by its push).
+      const r = el.getBoundingClientRect();
+      const d = dockMouseX - (r.left + r.width / 2 - st.sh);
+      tS = 1 + WAVE.peak * Math.exp(-(d * d) / (2 * sigma * sigma));
+    }
+    if (el === dockHover && dockPressed) tS *= WAVE.press;
+    [st.s, st.v] = stepSpring(st.s, st.v, tS, dt);
+    el.style.setProperty('--mag', st.s.toFixed(4));
+    if (Math.abs(st.s - tS) > 0.0008 || Math.abs(st.v) > 0.001) moving = true;
+    const e = cell * (st.s - 1);
+    extra.push(e);
+    total += e;
+  }
+  // Everything before a part widens the dock to its left; the dock stays centred, so half of the
+  // total growth goes to each side.
+  let before = 0;
+  parts.forEach((el, i) => {
+    const st = springOf(el);
+    st.sh = before + extra[i] / 2 - total / 2;
+    el.style.setProperty('--shift', st.sh.toFixed(2));
+    before += extra[i];
+  });
+  dock.style.setProperty('--spread', (total / 2).toFixed(2));
+  if (moving || wave) dockRaf = requestAnimationFrame(dockFrame);
+}
+function dockKick() {
+  if (!dockRaf) { dockLast = performance.now(); dockRaf = requestAnimationFrame(dockFrame); }
+}
+
+let dockPressed = false;
+dock.addEventListener('pointermove', (e) => {
+  dockMouseX = e.clientX;
+  dockHover = e.target.closest('.dash-item');
+  dockKick();
+});
+dock.addEventListener('pointerleave', () => { dockMouseX = null; dockHover = null; dockPressed = false; dockKick(); });
+dock.addEventListener('pointerdown', () => { dockPressed = true; dockKick(); });
+addEventListener('pointerup', () => { if (dockPressed) { dockPressed = false; dockKick(); } });
+// Closing or reopening the overview: everything back to rest at once, no leftover wave.
+function dockReset() {
+  dockMouseX = null; dockHover = null; dockPressed = false;
+  cancelAnimationFrame(dockRaf); dockRaf = 0;
+  for (const el of dock.querySelectorAll('.dash-item, .dash-sep')) {
+    dockSprings.delete(el);
+    el.style.removeProperty('--mag');
+    el.style.removeProperty('--shift');
+  }
+  dock.style.removeProperty('--spread');
+}
+
+// ================================================================ app grid
+function appButton(a, px = GRID_ICON) {
+  const b = document.createElement('button');
+  b.className = 'app';
+  b.dataset.id = a.id;
+  b.appendChild(iconSlot(a.id, a.name, null, px));
+  const l = document.createElement('span');
+  l.className = 'label';
+  l.textContent = a.name;
+  b.appendChild(l);
+  b.addEventListener('click', () => { launchEffect(b); api.launchApp(a.id); });
+  b.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    appMenu(ev, a, winsForApp(a), a.name);
+  });
+  return b;
+}
+
+function renderGrid() {
+  if (!geom) return;
+  const size = gridSize(), cellW = size.w, cellH = size.h, px = gridIcon();
+  const areaW = geom.W * 0.86;
+  const areaH = geom.stageH - geom.small.h - 26 - 40;
+  const cols = Math.max(3, Math.min(size.cols, Math.floor(areaW / cellW)));
+  const rows = Math.max(2, Math.min(size.rows, Math.floor(areaH / cellH)));
+  const per = cols * rows;
+  state.cols = cols;
+  state.pages = [];
+  for (let i = 0; i < state.catalog.length; i += per) state.pages.push(state.catalog.slice(i, i + per));
+  const pages = $('#pages');
+  pages.textContent = '';
+  for (const list of state.pages) {
+    const p = document.createElement('div');
+    p.className = 'page';
+    p.style.setProperty('--cell-w', cellW + 'px');
+    p.style.setProperty('--cell-h', cellH + 'px');
+    p.style.setProperty('--app-icon', size.icon + 'px');
+    p.style.gridTemplateColumns = `repeat(${cols}, var(--cell-w))`;
+    p.style.gridTemplateRows = `repeat(${rows}, var(--cell-h))`;
+    list.forEach((a, i) => { const b = appButton(a, px); b.style.setProperty('--i', i); p.appendChild(b); });
+    pages.appendChild(p);
+  }
+  const dots = $('#dots');
+  dots.textContent = '';
+  if (state.pages.length > 1) state.pages.forEach((_, i) => {
+    const d = document.createElement('button');
+    d.setAttribute('aria-label', 'Страница ' + (i + 1));
+    d.addEventListener('click', () => goPage(i));
+    dots.appendChild(d);
+  });
+  goPage(Math.min(state.page, Math.max(0, state.pages.length - 1)));
+}
+
+function goPage(i) {
+  state.page = Math.max(0, Math.min(i, state.pages.length - 1));
+  $('#pages').style.transform = `translateX(${-state.page * 100}vw)`;
+  [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === state.page));
+}
+
+// Icons of the visible page rise in one after another (restarted on each entry into the grid).
+function animateGridPage() {
+  const page = $('#pages').children[state.page];
+  if (!page) return;
+  page.classList.remove('enter');
+  void page.offsetWidth;
+  page.classList.add('enter');
+}
+
+let wheelLock = 0;
+addEventListener('wheel', (e) => {
+  if (state.mode !== 'apps' || Date.now() < wheelLock) return;
+  const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (Math.abs(d) < 8) return;
+  goPage(state.page + (d > 0 ? 1 : -1));
+  wheelLock = Date.now() + 420;
+}, { passive: true });
+
+// ================================================================ search
+function runSearch(raw) {
+  const q = raw.trim().toLowerCase();
+  if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
+  if (state.mode !== 'search') setMode('search');
+  const scored = [];
+  for (const a of state.catalog) {
+    const n = a.name.toLowerCase();
+    let s = -1;
+    if (n.startsWith(q)) s = 0;
+    else if (n.split(/[\s\-_.()]+/).some((w) => w.startsWith(q))) s = 1;
+    else if (n.includes(q)) s = 2;
+    if (s >= 0) scored.push([s, a]);
+  }
+  scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, 'ru'));
+  state.results = scored.slice(0, 16).map((x) => x[1]);
+  const list = $('#results-list');
+  list.textContent = '';
+  // Only results that were not shown for the previous keystroke animate in.
+  const before = new Set(prevResultIds);
+  let n = 0;
+  state.results.forEach((a) => {
+    const b = appButton(a);
+    if (!before.has(a.id)) { b.classList.add('enter'); b.style.setProperty('--i', n++); }
+    list.appendChild(b);
+  });
+  prevResultIds = state.results.map((a) => a.id);
+  $('#results').classList.toggle('empty', !state.results.length);
+  state.selected = 0;
+  renderSelection();
+}
+let prevResultIds = [];
+$('#search-input').addEventListener('input', (e) => runSearch(e.target.value));
+$('#search-icon').innerHTML = ICONS.search;
+
+// ================================================================ keyboard selection
+function selectable() {
+  if (state.mode === 'search') return [...$('#results-list').children];
+  if (state.mode === 'apps') return [...($('#pages').children[state.page]?.children || [])];
+  return orderedWindows().map((w) => $('#windows').querySelector(`.win[data-hwnd="${w.hwnd}"]`)).filter(Boolean);
+}
+function renderSelection() {
+  document.querySelectorAll('.selected').forEach((el) => el.classList.remove('selected'));
+  const items = selectable();
+  if (state.selected >= 0 && items[state.selected]) items[state.selected].classList.add('selected');
+}
+function moveSelection(dx, dy) {
+  const items = selectable();
+  if (state.mode === 'apps' && state.selected < 0 && !items.length) return;
+  const step = state.mode === 'apps' ? state.cols : state.mode === 'search' ? Math.max(1, Math.floor($('#results-list').clientWidth / 132)) : 1;
+  let i = state.selected < 0 ? 0 : state.selected + dx + dy * step;
+  if (state.mode === 'apps') {
+    if (i >= items.length && state.page < state.pages.length - 1) { goPage(state.page + 1); i = 0; }
+    else if (i < 0 && state.page > 0) { goPage(state.page - 1); i = selectable().length - 1; }
+  }
+  const n = selectable().length;
+  if (!n) return;
+  state.selected = Math.max(0, Math.min(n - 1, i));
+  renderSelection();
+}
+function activateSelection() {
+  const el = selectable()[state.selected];
+  if (el) el.click();
+}
+
+addEventListener('keydown', (e) => {
+  if (!state.open) return;
+  const input = $('#search-input');
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (!$('#ctxmenu').hidden) return closeMenu();
+    if (input.value) { input.value = ''; runSearch(''); return; }
+    if (state.mode === 'apps') return setMode('windows');
+    return api.hideOverview();
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (state.selected < 0 && state.mode === 'windows') state.selected = 0;
+    return activateSelection();
+  }
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (arrows[e.key] && (state.mode === 'search' || !input.value)) {
+    e.preventDefault();
+    return moveSelection(...arrows[e.key]);
+  }
+  if (e.key === 'PageDown' && state.mode === 'apps') return goPage(state.page + 1);
+  if (e.key === 'PageUp' && state.mode === 'apps') return goPage(state.page - 1);
+  if (document.activeElement !== input && (e.key.length === 1 || e.key === 'Backspace') && !e.ctrlKey && !e.altKey) input.focus();
+});
+
+// ================================================================ context menu
+function appMenu(ev, app, wins, name) {
+  const items = [{ head: name }];
+  for (const w of wins.slice(0, 8)) items.push({ label: w.title.length > 48 ? w.title.slice(0, 47) + '…' : w.title, run: () => api.activateWindow(w.hwnd) });
+  if (wins.length) items.push('sep');
+  if (app) items.push({ label: wins.length ? 'Новое окно' : 'Открыть', run: () => api.launchApp(app.id) });
+  if (app) {
+    const fav = state.favorites.includes(app.id);
+    items.push({
+      label: fav ? 'Открепить от панели' : 'Закрепить на панели',
+      run: async () => {
+        const next = fav ? state.favorites.filter((x) => x !== app.id) : [...state.favorites, app.id];
+        state.favorites = await api.setFavorites(next);
+        renderDash();
+      },
+    });
+  }
+  if (wins.length) items.push({ label: wins.length > 1 ? `Закрыть ${wins.length} окна` : 'Закрыть', run: () => wins.forEach((w) => closeWin(w.hwnd)) });
+  if (app && !app.id.startsWith('builtin:')) items.push({ label: 'Скрыть из списка приложений', run: () => api.hideApp(app.id) });
+  openMenu(ev.clientX, ev.clientY, items);
+}
+
+function openMenu(x, y, items) {
+  const m = $('#ctxmenu');
+  m.textContent = '';
+  for (const it of items) {
+    if (it === 'sep') { const s = document.createElement('div'); s.className = 'sep'; m.appendChild(s); continue; }
+    if (it.head) { const h = document.createElement('div'); h.className = 'head'; h.textContent = it.head; m.appendChild(h); continue; }
+    const b = document.createElement('button');
+    b.textContent = it.label;
+    b.addEventListener('click', () => { closeMenu(); it.run(); });
+    m.appendChild(b);
+  }
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  const above = y > innerHeight - 160;
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8) - (above ? r.height : 0)) + 'px';
+  m.style.transformOrigin = above ? 'left bottom' : 'left top'; // grows out of the click point
+}
+function closeMenu() { $('#ctxmenu').hidden = true; }
+addEventListener('mousedown', (e) => { if (!$('#ctxmenu').hidden && !e.target.closest('#ctxmenu')) closeMenu(); }, true);
+
+// ================================================================ clicks on empty space
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.win, .app, #dash, #search, #ctxmenu, #dots, button')) return;
+  if (state.mode === 'search') { $('#search-input').value = ''; runSearch(''); return; }
+  if (state.mode === 'apps') { setMode('windows'); return; }
+  api.hideOverview();
+});
+$('#show-apps .grid-button').innerHTML = ICONS.grid;
+$('#show-apps').addEventListener('click', () => {
+  if (state.mode === 'search') $('#search-input').value = '';
+  setMode(state.mode === 'apps' ? 'windows' : 'apps');
+});
+$('#show-apps').addEventListener('mouseenter', () => showTooltip($('#show-apps'), 'Показать приложения'));
+$('#show-apps').addEventListener('mouseleave', hideTooltip);
+
+// ================================================================ open / close
+let wallpaperUrl = null;   // something is set (so the card is never the grey placeholder)
+let wallpaperKey = null;   // what is set: kind + url
+// The still picture is decoded before it is put on the page, so the workspace never shows the grey
+// placeholder first. Loaded at startup and re-checked on each open (the wallpaper may change).
+// A video wallpaper (Wallpaper Engine) loads paused behind its preview picture, and plays only
+// while the overview is on screen.
+let wallpaperLoading = null;
+const wpVideo = $('#wallpaper-video');
+const wpCanvas = $('#wallpaper-canvas');
+// (An opaque context — { alpha: false } — looks natural here but measured several times slower:
+// it leaves the GPU path, and most frames of every animation then missed their slot.)
+const wpCtx = wpCanvas.getContext('2d');
+// The canvas is the screen in device pixels (at most 2560 wide): the biggest the card is ever drawn.
+function sizeWallpaperCanvas() {
+  const w = Math.min(2560, Math.round(innerWidth * DPR));
+  const h = Math.round(w * innerHeight / innerWidth);
+  if (wpCanvas.width === w && wpCanvas.height === h) return false;
+  wpCanvas.width = w; // (this clears it: the caller draws again)
+  wpCanvas.height = h;
+  canvasHasPicture = false;
+  return true;
+}
+
+// ---- Live wallpaper: Wallpaper Engine scenes and web wallpapers have no picture or video of their
+// own to show, so while the overview is open the desktop's host window is captured (Windows
+// Graphics Capture, through getDisplayMedia; main.js hands out only that window) into the same
+// <video>, and the primary monitor's part of it is drawn like a video frame. It is the wallpaper
+// exactly as on the desktop, behind every window. The capture draws the mouse pointer in and cannot
+// be told not to, so the area around the pointer keeps the canvas's earlier picture: the pointer is
+// in the overview (over the card) at that moment, and the picture under it was taken while it was
+// somewhere else.
+let wpLive = false;
+let liveStream = null;
+let liveStarting = null;
+let liveSeed = false; // started only to put a first picture on the canvas, at load
+let liveGeom = null;
+let canvasHasPicture = false;
+let monitorAt = { x: 0, y: 0 }; // top-left corner of the overview's monitor, screen DIPs
+const cursorTrail = []; // { x, y, t }: pointer in screen DIPs
+function noteCursor(x, y) {
+  cursorTrail.push({ x, y, t: performance.now() });
+  if (cursorTrail.length > 16) cursorTrail.shift();
+}
+document.addEventListener('mousemove', (e) => noteCursor(e.screenX, e.screenY), { passive: true });
+const cursorPatch = document.createElement('canvas');
+const cursorPatchCtx = cursorPatch.getContext('2d');
+
+function startLive(seed = false) {
+  liveSeed = seed;
+  if (liveStream || liveStarting) return liveStarting;
+  liveStarting = (async () => {
+    const g = await api.wallpaperGeometry();
+    if (!g || !wpLive) return;
+    liveGeom = g;
+    noteCursor(g.cursor.x, g.cursor.y);
+    // Full size (it spans every monitor; the default would shrink it to 1920 wide in all).
+    const s = await navigator.mediaDevices.getDisplayMedia({ audio: false, video: {
+      frameRate: 30, width: { max: g.host.width }, height: { max: g.host.height } } });
+    if (!wpLive || (!state.open && !liveSeed)) { s.getTracks().forEach((t) => t.stop()); return; }
+    liveStream = s;
+    wpVideo.srcObject = s;
+    await wpVideo.play();
+  })().catch((e) => console.log('live wallpaper: ' + e.message)).finally(() => { liveStarting = null; });
+  return liveStarting;
+}
+function stopLive() {
+  if (liveStream) liveStream.getTracks().forEach((t) => t.stop());
+  liveStream = null;
+  if (wpVideo.srcObject) wpVideo.srcObject = null;
+}
+// Canvas pixels of the area around the pointer's recent positions (the frame may lag behind it).
+function cursorBox(s) {
+  const now = performance.now();
+  let pts = cursorTrail.filter((p) => now - p.t < 300);
+  if (!pts.length && cursorTrail.length) pts = [cursorTrail[cursorTrail.length - 1]];
+  if (!pts.length) return null;
+  const ox = screenX - monitorAt.x, oy = screenY - monitorAt.y;
+  const xs = pts.map((p) => (p.x - monitorAt.x - ox) * s), ys = pts.map((p) => (p.y - monitorAt.y - oy) * s);
+  const x = Math.max(0, Math.floor(Math.min(...xs) - 16 * s)), y = Math.max(0, Math.floor(Math.min(...ys) - 16 * s));
+  const r = Math.min(wpCanvas.width, Math.ceil(Math.max(...xs) + 56 * s)), b = Math.min(wpCanvas.height, Math.ceil(Math.max(...ys) + 56 * s));
+  return r > x && b > y ? { x, y, w: r - x, h: b - y } : null;
+}
+const smudge = document.createElement('canvas');
+smudge.width = smudge.height = 4;
+const smudgeCtx = smudge.getContext('2d');
+function smudgeCursor(box) {
+  if (!box) return;
+  const m = Math.max(box.w, box.h) / 2;
+  const x = Math.max(0, box.x - m), y = Math.max(0, box.y - m);
+  const w = Math.min(wpCanvas.width, box.x + box.w + m) - x, h = Math.min(wpCanvas.height, box.y + box.h + m) - y;
+  if (w <= 0 || h <= 0) return;
+  smudgeCtx.clearRect(0, 0, 4, 4);
+  smudgeCtx.drawImage(wpCanvas, x, y, w, h, 0, 0, 4, 4);
+  wpCtx.imageSmoothingQuality = 'high';
+  // Stretched back over the whole surrounding area, then only the box is kept from it: the 4x4
+  // copy's centre is what lies under the box, its edges blend into what is around.
+  wpCtx.save();
+  wpCtx.beginPath();
+  wpCtx.rect(box.x, box.y, box.w, box.h);
+  wpCtx.clip();
+  wpCtx.drawImage(smudge, 0, 0, 4, 4, x, y, w, h);
+  wpCtx.restore();
+}
+function drawLiveFrame() {
+  const g = liveGeom;
+  const vw = wpVideo.videoWidth;
+  if (!g || !vw) return;
+  const k = vw / g.host.width; // capture pixels per physical pixel
+  const s = wpCanvas.width / innerWidth;
+  const ox = screenX - monitorAt.x, oy = screenY - monitorAt.y;
+  const box = canvasHasPicture ? cursorBox(s) : null;
+  if (box) {
+    cursorPatch.width = box.w; cursorPatch.height = box.h;
+    cursorPatchCtx.drawImage(wpCanvas, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  }
+  wpCtx.drawImage(wpVideo,
+    (g.monitor.left - g.host.left) * k, (g.monitor.top - g.host.top) * k, g.monitor.width * k, g.monitor.height * k,
+    -ox * s, -oy * s, screen.width * s, screen.height * s);
+  if (box) wpCtx.drawImage(cursorPatch, box.x, box.y);
+  // A first frame has nothing earlier to cover the pointer with: its area is filled with the colours
+  // around it instead (a tiny copy of the surroundings, stretched back), until the pointer moves away.
+  else smudgeCursor(cursorBox(s));
+  canvasHasPicture = true;
+  wpCanvas.classList.add('ready');
+}
+// Where a wallpaper of iw×ih lies on this page, in window CSS pixels. The desktop (Wallpaper Engine,
+// or Windows in "fill" mode) covers the whole monitor, top bar strip included, while this window
+// starts below the bar. Fitting the picture to the window instead (it used to) drew it 16 px lower
+// and cropped differently, so at the full-size ends of every opening and closing the card did not
+// line up with the real desktop and the picture visibly jumped into place.
+function wallpaperRect(iw, ih) {
+  const mw = screen.width, mh = screen.height;
+  const ox = screenX - monitorAt.x, oy = screenY - monitorAt.y;
+  const k = Math.max(mw / iw, mh / ih);
+  const w = iw * k, h = ih * k;
+  return { x: (mw - w) / 2 - ox, y: (mh - h) / 2 - oy, w, h };
+}
+// One video frame onto the canvas, laid out like the desktop does it.
+function drawWallpaperFrame() {
+  if (wpLive) return drawLiveFrame();
+  const vw = wpVideo.videoWidth, vh = wpVideo.videoHeight;
+  if (!vw || !vh) return;
+  const s = wpCanvas.width / innerWidth; // canvas pixels per window CSS pixel
+  const r = wallpaperRect(vw, vh);
+  wpCtx.drawImage(wpVideo, r.x * s, r.y * s, r.w * s, r.h * s);
+  wpCanvas.classList.add('ready');
+}
+// The still picture (shown until the video has a frame, or the Windows wallpaper), the same way.
+// #wallpaper is laid out at the card's resting size, a fraction of the window.
+let wpStill = null; // natural size of the still picture
+function layoutStill() {
+  const el = $('#wallpaper');
+  if (!wpStill || !geom) { el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; return; }
+  const f = geom.big.w / innerWidth;
+  const r = wallpaperRect(wpStill.w, wpStill.h);
+  el.style.backgroundSize = `${r.w * f}px ${r.h * f}px`;
+  el.style.backgroundPosition = `${r.x * f}px ${r.y * f}px`;
+}
+// A copy per video frame (30 a second), not per screen refresh. Paused video: no callbacks, the
+// last frame just stays.
+let wpFrameHandle = 0;
+function wpFrame() {
+  drawWallpaperFrame();
+  if (wpLive && liveSeed && !state.open && canvasHasPicture) { wpFrameHandle = 0; stopLive(); return; }
+  wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
+}
+wpVideo.addEventListener('loadeddata', () => { sizeWallpaperCanvas(); drawWallpaperFrame(); });
+wpVideo.addEventListener('playing', () => {
+  if (wpFrameHandle) wpVideo.cancelVideoFrameCallback(wpFrameHandle);
+  wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
+});
+function refreshWallpaper() {
+  if (wallpaperLoading) return wallpaperLoading;
+  wallpaperLoading = (async () => {
+    let w = await api.wallpaper();
+    if (typeof w === 'string') w = { kind: 'image', url: w, poster: null };
+    if (!w) return;
+    const key = w.kind + '|' + w.url;
+    if (key === wallpaperKey) return;
+    const still = w.kind === 'video' ? w.poster : w.kind === 'live' ? null : w.url;
+    wpStill = null;
+    if (still) {
+      const img = new Image();
+      img.src = still;
+      await img.decode().catch(() => {});
+      if (img.naturalWidth) wpStill = { w: img.naturalWidth, h: img.naturalHeight };
+    }
+    $('#wallpaper').style.backgroundImage = still ? `url("${still.replace(/"/g, '%22')}")` : '';
+    layoutStill();
+    wpCanvas.classList.remove('ready');
+    canvasHasPicture = false;
+    stopLive();
+    wpLive = w.kind === 'live';
+    wpParked = null;
+    if (w.kind === 'video') { wpVideo.src = w.url; wpVideo.load(); } else { wpVideo.removeAttribute('src'); wpVideo.load(); }
+    wallpaperKey = key;
+    wallpaperUrl = w.url;
+    if (state.open) wallpaperPlay();
+    else if (wpLive && !document.documentElement.classList.contains('asleep')) startLive(true);
+  })().finally(() => { wallpaperLoading = null; });
+  return wallpaperLoading;
+}
+// While the overview is closed its window is hidden, but Chromium keeps compositing the page of a
+// hidden window here (the shell turns off native occlusion tracking, which the top bar needs), and
+// the wallpaper card with its video and previews cost several percent of a core for nothing. So the
+// page puts itself to sleep once the closing animation is over — nothing is painted at all —
+// and wakes at the start of the next opening, before its first frame is laid out.
+let wpPauseTimer = null;
+// A paused video keeps its decoder and frame pool: with a 4K wallpaper that was ~280 MB in the GPU
+// process for as long as the shell ran. Half a minute after closing, the video is let go (the canvas
+// keeps its last frame, so the card looks the same); the next opening loads it again where it stopped.
+const PARK_AFTER_MS = 30000;
+let wpParked = null; // { url, time } while the video is let go
+let wpParkTimer = null;
+function parkVideo() {
+  if (state.open || wpLive || wpParked || !wpVideo.getAttribute('src')) return;
+  wpParked = { url: wpVideo.getAttribute('src'), time: wpVideo.currentTime };
+  wpVideo.removeAttribute('src');
+  wpVideo.load();
+}
+function unparkVideo() {
+  const p = wpParked;
+  wpParked = null;
+  wpVideo.addEventListener('loadedmetadata', () => { try { wpVideo.currentTime = p.time; } catch { /* past the end */ } }, { once: true });
+  wpVideo.src = p.url;
+  wpVideo.load();
+  wpVideo.play().catch(() => {});
+}
+function wallpaperPlay() {
+  clearTimeout(wpPauseTimer);
+  clearTimeout(wpParkTimer);
+  // The capture starts once the opening animation is over (starting it costs frames); until then the
+  // card shows the picture it kept from last time. A let-go video is loaded again at the same moment,
+  // and a paused one plays on only then too: its decoder waking up and the first frames drawn into
+  // the screen-sized canvas held the flight for 100 ms and more while a game had the GPU busy.
+  if (wpLive) wpPauseTimer = setTimeout(() => { if (state.open) startLive(); }, 380);
+  else if (wpParked) wpPauseTimer = setTimeout(() => { if (state.open && wpParked) unparkVideo(); }, 380);
+  else if (wpVideo.getAttribute('src')) wpPauseTimer = setTimeout(() => { if (state.open) wpVideo.play().catch(() => {}); }, 380);
+}
+function wake() {
+  clearTimeout(wpPauseTimer);
+  clearTimeout(wpParkTimer);
+  document.documentElement.classList.remove('asleep');
+}
+function sleepSoon() { // after the closing animation
+  clearTimeout(wpPauseTimer);
+  wpPauseTimer = setTimeout(() => {
+    if (state.open) return;
+    if (wpLive) stopLive();
+    else { wpVideo.pause(); clearTimeout(wpParkTimer); wpParkTimer = setTimeout(parkVideo, PARK_AFTER_MS); }
+    document.documentElement.classList.add('asleep');
+  }, 700);
+}
+refreshWallpaper();
+const upTo =(p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+
+api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) => {
+  state.open = true;
+  if (place) {
+    monitorAt = { x: place.monitorX, y: place.monitorY };
+    // Opened on another monitor than last time: the window's new size has to arrive here first.
+    const until = performance.now() + 200;
+    while ((Math.abs(innerWidth - place.width) > 1 || Math.abs(innerHeight - place.height) > 1) && performance.now() < until) await new Promise((r) => setTimeout(r, 8));
+    if (!state.open) return;
+  }
+  wake();
+  unsettle();
+  dockReset();
+  state.windows = windows;
+  state.thumbs = thumbs || {};
+  flightThumbs = null;
+  closeMenu();
+  hideTooltip();
+  // A changed wallpaper gets a moment to decode (normally it is already there).
+  const wp = refreshWallpaper();
+  if (!wallpaperUrl) await upTo(wp, 150);
+  if (!state.open) return;
+  wallpaperPlay();
+  const input = $('#search-input');
+  input.value = '';
+  prevResultIds = [];
+  applyGeometry();
+  if (resume && body.classList.contains('closing')) {
+    // Reopened while still closing: turn around from wherever the animation is, no jump.
+    body.classList.remove('closing');
+    setMode(mode === 'apps' ? 'apps' : 'windows');
+    renderWindows('layout');
+    renderDash();
+    pendingStart = null;
+    settleSoon();
+    api.ready(token);
+    input.focus();
+    return;
+  }
+  body.classList.remove('closing');
+  body.classList.add('pre-open', 'no-anim');
+  setMode(mode === 'apps' ? 'apps' : 'windows');
+  setWorkspaceTransform('full');
+  renderWindows();
+  renderDash();
+  void body.offsetWidth;
+  body.classList.remove('no-anim');
+  pendingStart = startOpening;
+  // The pictures are decoded before the window is shown: decoded while the first frames are drawn,
+  // they held the flight still for a few frames and then it jumped.
+  const imgs = [...document.querySelectorAll('#windows img.thumb')];
+  await upTo(Promise.all(imgs.map((i) => i.decode().catch(() => {}))), 120);
+  if (!state.open || pendingStart !== startOpening) return;
+  // The main process shows the window once this frame is laid out, then sends 'overview:shown'.
+  api.ready(token);
+});
+
+// Once the previews have landed, they are redrawn crisp at their resting size (see overview.css).
+let settleTimer = null;
+function unsettle() { clearTimeout(settleTimer); body.classList.remove('settled'); }
+function settleSoon() {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    if (!state.open || body.classList.contains('closing')) return;
+    body.classList.add('settled');
+    applyFlightThumbs();
+  }, 460);
+}
+
+let pendingStart = null;
+function startOpening() {
+  if (!state.open || !body.classList.contains('pre-open')) return;
+  body.classList.remove('pre-open');
+  setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
+  placeAll('layout');
+  settleSoon();
+  if (state.mode === 'apps') animateGridPage();
+  $('#search-input').focus();
+}
+// Debug aid (only visible in the shell's debug log): frame pacing of each animation, and any
+// long task that blocked this page's thread.
+function sampleFrames(tag, ms = 700) {
+  const t0 = performance.now();
+  let last = t0;
+  const d = [];
+  const tick = (t) => {
+    d.push(t - last);
+    last = t;
+    if (t - t0 < ms) return requestAnimationFrame(tick);
+    const n = d.length - 1; // the first interval is the wait for the first frame
+    const rest = d.slice(1);
+    const sorted = [...rest].sort((a, b) => a - b);
+    const pct = (p) => (sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] || 0).toFixed(1);
+    let at = d[0];
+    const slowAt = rest.map((x) => { at += x; return x > 20 ? `${Math.round(x)}@${Math.round(at)}` : null; }).filter(Boolean).join(' ');
+    console.log(`frames ${tag}: first=${d[0].toFixed(0)}ms n=${n} avg=${(rest.reduce((a, b) => a + b, 0) / Math.max(1, n)).toFixed(1)}ms p50=${pct(0.5)} p95=${pct(0.95)} p99=${pct(0.99)} max=${Math.max(0, ...rest).toFixed(0)}ms over9=${rest.filter((x) => x > 9).length} slow(>20ms)=${rest.filter((x) => x > 20).length} ${slowAt}`);
+  };
+  requestAnimationFrame(tick);
+}
+try { new PerformanceObserver((l) => l.getEntries().forEach((e) => console.log(`longtask ${e.duration.toFixed(0)}ms`))).observe({ type: 'longtask', buffered: false }); } catch { /* not supported */ }
+
+// On screen now: the flight starts with the next frame (its start state was laid out before the
+// window was shown, and matches the screen). Waiting two frames, as before, held that state still
+// for up to 150 ms when the GPU was busy with a game. Frames can be late right after a show, so a
+// timer makes sure the overview never stays stuck in its start state.
+api.on('overview:shown', () => {
+  sampleFrames('open');
+  const run = pendingStart;
+  pendingStart = null;
+  if (!run) return;
+  let done = false;
+  const go = () => { if (!done) { done = true; run(); } };
+  requestAnimationFrame(go);
+  setTimeout(go, 40);
+});
+
+// Fresh pictures that come while the previews are flying wait until they have landed: swapping one
+// in mid-flight had a preview that was scaled up to a whole screen drawn again at that size, which
+// held the flight for up to 175 ms. Until then the previous picture of that window is shown.
+let flightThumbs = null;
+function applyFlightThumbs() {
+  if (!flightThumbs) return;
+  Object.assign(state.thumbs, flightThumbs);
+  flightThumbs = null;
+  renderWindows();
+}
+api.on('overview:thumbs', (thumbs) => {
+  if (state.open && !body.classList.contains('settled')) { flightThumbs = Object.assign(flightThumbs || {}, thumbs); return; }
+  Object.assign(state.thumbs, thumbs);
+  renderWindows();
+});
+
+api.on('overview:mode', (mode) => setMode(mode));
+
+api.on('overview:close', ({ target, instant } = {}) => {
+  state.open = false;
+  pendingStart = null;
+  endDrag(true);
+  unsettle(); // layers are promoted again before the flight back
+  dockReset();
+  closeMenu();
+  hideTooltip();
+  sleepSoon();
+  if (instant) { body.classList.add('pre-open'); return; } // never shown: stay in the start state
+  sampleFrames('close', 400);
+  body.classList.remove('pre-open');
+  body.classList.add('closing');
+  setWorkspaceTransform('full');
+  closeFlight(target || 0);
+});
+
+async function loadApps() {
+  state.catalog = await api.listApps();
+  state.favorites = await api.getFavorites();
+  byId.clear(); byExe.clear(); matchers.clear();
+  for (const a of state.catalog) {
+    byId.set(a.id, a);
+    if (a.exe && !byExe.has(a.exe.toLowerCase())) byExe.set(a.exe.toLowerCase(), a);
+  }
+  state.favorites.forEach((id) => requestIcon(id, dashIcon()));   // dash first
+  state.catalog.forEach((a) => requestIcon(a.id, gridIcon()));
+  if (!geom) applyGeometry();
+  renderGrid();
+  renderDash();
+}
+api.on('apps:ready', loadApps);
+api.on('favorites:changed', (ids) => { state.favorites = ids; renderDash(); });
+
+// Another size of the dock or the app icons.
+let sizesKey = '';
+addEventListener('prefs', () => {
+  const key = dockSize() + ' ' + gridSize().icon;
+  if (key === sizesKey) return;
+  const first = !sizesKey && key === DOCK.medium + ' ' + GRID.medium.icon; // what the page starts with
+  sizesKey = key;
+  if (first) return;
+  applyGeometry();
+  setWorkspaceTransform(state.open ? (state.mode === 'apps' ? 'small' : 'normal') : 'full');
+  renderWindows();
+  renderGrid();
+  renderDash();
+  if (sizeWallpaperCanvas()) drawWallpaperFrame();
+});
+
+addEventListener('resize', () => {
+  applyGeometry();
+  if (!body.classList.contains('closing')) setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
+  renderWindows();
+  renderGrid();
+  renderDash();
+  if (sizeWallpaperCanvas()) drawWallpaperFrame();
+});
+
+applyGeometry();
+setWorkspaceTransform('full'); // the resting state matches the desktop, so a stale frame never shows a card
+api.listApps().then((l) => { if (l.length) loadApps(); });

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="theme.css">
+<style>
+  body {
+    background: var(--panel-bg);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 6px;
+    font-weight: 700;
+  }
+  /* The clock's place (Gnomish Центр): next to the overview button, or next to the icons. */
+  html[data-clock="left"] body { grid-template-columns: auto auto 1fr; }
+  html[data-clock="right"] body { grid-template-columns: 1fr auto auto; }
+  .left { justify-self: start; }
+  .right { justify-self: end; }
+
+  .panel-button {
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    border-radius: 99px;
+    transition: background-color 140ms var(--ease), transform 160ms var(--ease-out), box-shadow 200ms var(--ease);
+  }
+  .panel-button:hover { background: rgba(255, 255, 255, 0.15); }
+  .panel-button:active, .panel-button.active { background: rgba(255, 255, 255, 0.24); }
+  .panel-button:active { transform: scale(0.95); transition-duration: 80ms; }
+  .panel-button.active { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+  #status svg.icon { transition: transform 200ms var(--ease-out); }
+  #status:hover svg.icon { transform: scale(1.1); }
+  #clock .time { display: inline-block; transition: opacity 200ms var(--ease); }
+  #clock .time.tick { animation: tick 360ms var(--ease-out); }
+  @keyframes tick { from { opacity: 0.35; transform: translateY(-3px); } }
+  #net, #vol, #bat { display: inline-grid; }
+  #bat:not([hidden]) { animation: pillIn 300ms var(--ease-out); }
+  @keyframes pillIn { from { opacity: 0; transform: scale(0.6); } }
+
+  /* Charge of the wireless mouse and headset: each a button of its own, lit up apart from the other one
+     and from the menu button next to them. */
+  /* Shown while some program is using the microphone; a click mutes it. */
+  #mic { padding: 0 9px; color: #ff9d4d; }
+  #mic[hidden] { display: none; }
+  #mic:not([hidden]) { animation: pillIn 300ms var(--ease-out); }
+  #mic.muted { color: var(--fg-dim); }
+  .charges { display: flex; align-items: center; gap: 2px; }
+  .charge[hidden] { display: none; }
+  .charge.panel-button { gap: 5px; padding: 0 9px; }
+  .charge { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .charge:not([hidden]) { animation: pillIn 300ms var(--ease-out); }
+  .charge .bolt { display: none; margin-left: -3px; }
+  .charge .bolt svg.icon { width: 10px; height: 10px; }
+  .charge.charging .bolt { display: inline-grid; }
+  .charge.low { color: #ff8a75; }
+  /* The model, slid out by a click. The negative margin takes back the gap while it is shut. */
+  .charge .model { display: grid; grid-template-columns: 0fr; margin-left: -5px; opacity: 0;
+    transition: grid-template-columns 320ms var(--ease-out), margin-left 320ms var(--ease-out), opacity 180ms var(--ease); }
+  .charge .model > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+  .charge.open .model { grid-template-columns: 1fr; margin-left: 0; opacity: 1; }
+
+  /* Workspace indicator as in GNOME: the current workspace is the wide pill, the spare
+     (empty) one next to it a dim dot. */
+  #activities { padding: 0 11px; gap: 6px; }
+  #activities .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--fg);
+    opacity: 0.4;
+    transition: opacity 200ms var(--ease);
+  }
+  #activities:hover .dot { opacity: 0.6; }
+  #activities .pill {
+    width: 32px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--fg);
+    transition: width 260ms var(--ease-out), opacity 200ms var(--ease);
+  }
+  #activities:hover .pill { width: 36px; }
+  #activities.active .pill { width: 44px; }
+
+  #clock { font-variant-numeric: tabular-nums; gap: 9px; }
+  #clock .date { font-weight: 700; }
+  #clock .date[hidden] { display: none; }
+  #hot-corner { position: fixed; left: 0; top: 0; width: 3px; height: 3px; z-index: 10; }
+  #hot-corner[hidden] { display: none; }
+
+  #status { gap: 12px; }
+  #status [hidden] { display: none; }
+
+  .right { display: flex; align-items: center; gap: 2px; }
+
+  /* ---------- recording island (Dynamic Island style) */
+  :root { --spring: cubic-bezier(0.34, 1.36, 0.5, 1); }
+  .center { position: relative; display: grid; place-items: center; }
+  #clock { transition: background-color 140ms var(--ease), transform 300ms var(--ease-out), opacity 200ms var(--ease), box-shadow 200ms var(--ease); }
+  body.island #clock { opacity: 0; transform: scale(0.86); pointer-events: none; transition-duration: 140ms, 200ms, 110ms, 140ms; }
+  /* Coming back: the clock waits until the island has shrunk into it. */
+  body.island-leaving #clock { transition-delay: 0ms, 180ms, 200ms, 0ms; }
+  #island {
+    --iw: 120px;
+    --ix: -50%; /* it grows to both sides of the clock; only to the free side when the clock is at an end */
+    position: absolute; left: 50%; top: 50%;
+    width: var(--iw); height: 26px;
+    border-radius: 99px;
+    background: #1b1b1d;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 0 0 1px rgba(0, 0, 0, 0.8);
+    overflow: hidden;
+    opacity: 0;
+    transform: translate(var(--ix), -50%) scale(0.94, 0.85);
+    pointer-events: none;
+    transition: width 560ms var(--spring), transform 520ms var(--spring), opacity 150ms var(--ease),
+      background-color 300ms var(--ease), box-shadow 300ms var(--ease);
+  }
+  html[data-clock="left"] #island { --ix: 0%; left: 0; }
+  html[data-clock="right"] #island { --ix: -100%; left: 100%; }
+  #island.instant { transition: none; }
+  body.island #island { opacity: 1; transform: translate(var(--ix), -50%); pointer-events: auto; }
+  #island:hover { background: #242427; }
+  #island:active { transform: translate(var(--ix), -50%) scale(0.96); transition-duration: 120ms; }
+  #island.recording { box-shadow: inset 0 0 0 1px rgba(255, 90, 80, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.8); }
+  #island.saved { box-shadow: inset 0 0 0 1px rgba(80, 210, 130, 0.3), 0 0 0 1px rgba(0, 0, 0, 0.8); }
+  #island.error { box-shadow: inset 0 0 0 1px rgba(255, 120, 60, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.8); }
+  #island .ic {
+    position: absolute; left: 0; top: 0; height: 100%;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 13px 0 11px; white-space: nowrap;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  #island .ic.with-button { padding-right: 3px; }
+  #island .ic { transition: opacity 110ms var(--ease); }
+  body:not(.island) #island .ic { opacity: 0; } /* content goes first, then the pill shrinks away */
+  #island .ic.enter { animation: islandSwap 360ms var(--ease-out) 120ms backwards; }
+  #island .ic.swap { animation: islandSwap 340ms var(--ease-out); }
+  @keyframes islandSwap { from { opacity: 0; transform: scale(0.9); filter: blur(3px); } }
+  #island .dot {
+    width: 9px; height: 9px; border-radius: 50%; flex: none;
+    background: #ff4d42; box-shadow: 0 0 0 0 rgba(255, 77, 66, 0.6);
+    animation: recDot 1.4s var(--ease) infinite;
+  }
+  #island .dot.wait { background: rgba(255, 255, 255, 0.45); animation: waitDot 0.9s var(--ease) infinite alternate; box-shadow: none; }
+  @keyframes recDot { 0% { box-shadow: 0 0 0 0 rgba(255, 77, 66, 0.55); } 70% { box-shadow: 0 0 0 6px rgba(255, 77, 66, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 77, 66, 0); } }
+  @keyframes waitDot { to { opacity: 0.35; transform: scale(0.75); } }
+  #island .t { min-width: 34px; }
+  #island .lbl { color: var(--fg); }
+  #island .sub { color: var(--fg-dim); font-weight: 600; }
+  #island .stop {
+    width: 20px; height: 20px; border-radius: 50%; flex: none;
+    display: grid; place-items: center;
+    background: rgba(255, 255, 255, 0.14);
+    transition: background-color 140ms var(--ease), transform 160ms var(--ease-out);
+  }
+  #island .stop svg.icon { width: 10px; height: 10px; }
+  #island .stop:hover { background: #e01b24; transform: scale(1.08); }
+  #island .stop:active { transform: scale(0.88); }
+  #island .ok svg.icon, #island .err svg.icon { width: 14px; height: 14px; }
+  #island .ok { color: #57e389; display: grid; }
+  #island .err { color: #ff9e5e; display: grid; }
+  #island .spin {
+    width: 12px; height: 12px; border-radius: 50%; flex: none;
+    border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: #fff;
+    animation: spin 700ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div id="hot-corner" hidden></div>
+  <div class="left">
+    <button class="panel-button" id="activities" aria-label="Обзор"><span class="dot"></span><span class="pill"></span></button>
+  </div>
+  <div class="center">
+    <button class="panel-button" id="clock"><span class="date"></span><span class="time"></span></button>
+    <!-- Recording island: grows out of the clock while the screen is being recorded. -->
+    <div id="island" role="status" aria-live="polite"><div class="ic"></div></div>
+  </div>
+  <div class="right">
+    <button class="panel-button" id="mic" hidden></button>
+    <div class="charges">
+      <button class="charge panel-button" id="charge-mouse" hidden></button>
+      <button class="charge panel-button" id="charge-headset" hidden></button>
+    </div>
+    <button class="panel-button" id="status" aria-label="Системное меню">
+      <span id="net"></span>
+      <span id="vol"></span>
+      <span id="bat" hidden></span>
+      <span id="pwr"></span>
+    </button>
+  </div>
+<script src="icons.js"></script>
+<script src="prefs.js"></script>
+<script src="topbar.js"></script>
+</body>
+</html>

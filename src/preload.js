@@ -1,0 +1,62 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
+
+contextBridge.exposeInMainWorld('shellApi', {
+  toggleOverview: invoke('overview:toggle'),
+  showOverview: invoke('overview:show'),
+  hideOverview: invoke('overview:hide'),
+  activateWindow: invoke('windows:activate'),
+  closeWindow: invoke('windows:close'),
+  thumbSlots: invoke('overview:slots'),
+  listApps: invoke('apps:list'),
+  hideApp: invoke('apps:hide'),
+  appIcon: invoke('apps:icon'),
+  launchApp: invoke('apps:launch'),
+  getFavorites: invoke('favorites:get'),
+  setFavorites: invoke('favorites:set'),
+  wallpaper: invoke('wallpaper:get'),
+  wallpaperGeometry: invoke('wallpaper:geometry'),
+  openPopover: invoke('popover:open'),
+  closePopover: invoke('popover:close'),
+  resizePopover: invoke('popover:resize'),
+  system: invoke('system:action'),
+  trayToggle: invoke('tray:toggle'),
+  getNetwork: invoke('net:get'),
+  getBatteries: invoke('battery:get'),
+  getVolume: invoke('volume:get'),
+  setVolume: invoke('volume:set'),
+  setMuted: invoke('volume:mute'),
+  audioDevices: invoke('audio:devices'),
+  selectAudioDevice: invoke('audio:select'),
+  getMic: invoke('mic:get'),
+  setMicMuted: invoke('mic:mute'),
+  microphones: invoke('mic:devices'),
+  selectMicrophone: invoke('mic:select'),
+  programVolumes: invoke('programs:list'),
+  setProgramVolume: invoke('programs:set'),
+  programIcon: invoke('programs:icon'),
+  mediaControl: invoke('media:control'),
+  dismissNotification: invoke('notifications:dismiss'),
+  clearNotifications: invoke('notifications:clear'),
+  openNotification: invoke('notifications:open'),
+  notificationIcon: invoke('notifications:icon'),
+  ready: invoke('renderer:ready'),
+  getPrefs: invoke('prefs:get'),
+  // Screen recording: the bar and quick settings start/stop it; the hidden recorder page feeds it.
+  recordToggle: invoke('rec:toggle'),
+  revealRecording: invoke('rec:reveal'),
+  recordState: invoke('rec:state'),
+  recBegin: (info) => ipcRenderer.send('rec:begin', info),
+  recChunk: (data) => ipcRenderer.send('rec:chunk', data),
+  recEnd: () => ipcRenderer.send('rec:end'),
+  recFailed: (message) => ipcRenderer.send('rec:failed', message),
+  framesStalled: (info) => ipcRenderer.send('diag:frames', info),
+  on: (channel, fn) => {
+    const allowed = ['bar:away', 'frames:watch','overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state',
+      'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
+      'battery:state', 'mic:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed'];
+    if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);
+    ipcRenderer.on(channel, (_e, payload) => fn(payload));
+  },
+});

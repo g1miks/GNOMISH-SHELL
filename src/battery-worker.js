@@ -1,0 +1,32 @@
+// Asks the receivers of the wireless mouse and headset for the charge, on a thread of its own: an answer
+// takes up to half a second to come (or never does), and the shell's main thread must not wait for it.
+const { parentPort, workerData } = require('worker_threads');
+const hid = require('./charge/hid');
+const bluetooth = require('./charge/bluetooth');
+const { makeWatch } = require('./charge/watch');
+
+const watch = makeWatch({
+  devices: hid.devices, open: hid.open, sleep: hid.sleep, now: Date.now, bluetooth: () => bluetooth.list(),
+}, workerData && workerData.saved, (...a) => parentPort.postMessage({ error: a.join(' ') }));
+
+let sent = '';
+let timer = null;
+function check() {
+  let next;
+  try {
+    const now = watch.check();
+    next = now.next;
+    const text = JSON.stringify(now.state);
+    if (text !== sent) { sent = text; parentPort.postMessage(now.state); }
+  } catch (e) {
+    parentPort.postMessage({ error: String((e && e.stack) || e) });
+    return; // something is wrong with the calls themselves: no point in repeating them
+  }
+  timer = setTimeout(check, next);
+}
+parentPort.on('message', (m) => {
+  if (m !== 'stop') return;
+  clearTimeout(timer);
+  parentPort.close();
+});
+check();

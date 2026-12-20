@@ -1,0 +1,876 @@
+const api = window.shellApi;
+const $ = (s) => document.querySelector(s);
+
+// ---------------------------------------------------------------- calendar
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+let shown = new Date();
+
+$('#bell').innerHTML = ICONS.bell;
+
+// ---------------------------------------------------------------- media player
+// Under the month. Shown while something plays or is paused; it unfolds after the calendar has
+// appeared, and every change (track, cover, play state) has its own little animation.
+// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Центр.
+const reduceMotion = { get matches() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion'); } };
+const mediaWrap = $('#media-wrap');
+const mediaCard = $('#media');
+$('#media-prev').innerHTML = ICONS.skipPrev;
+$('#media-next').innerHTML = ICONS.skipNext;
+$('#media-toggle .ic-play').innerHTML = ICONS.play;
+$('#media-toggle .ic-pause').innerHTML = ICONS.pause;
+$('#media-art').innerHTML = ICONS.music;
+
+let media = null;        // what is shown
+let latestMedia = null;  // last state received (also while the player is not live yet)
+let mediaLive = false;   // the calendar is on screen and its opening animation is done
+let mediaArtKey = null;
+let mediaTextKey = null;
+let swapDir = 1;         // track change slides left (next) or right (previous)
+let foldTimer = null;
+
+function animate(el, frames, opts) {
+  if (reduceMotion.matches) return null;
+  return el.animate(frames, opts);
+}
+
+// Unfold / fold. The window grows first (its extra area is transparent) so nothing gets cut off,
+// and is fitted to the card once the movement is over.
+function setMediaOpen(open) {
+  if (mediaWrap.classList.contains('open') === open) return;
+  clearTimeout(foldTimer);
+  if (open) {
+    const card = $('#calendar-panel');
+    api.resizePopover(card.offsetHeight + mediaCard.offsetHeight + 12 + 6 + 14);
+  }
+  mediaWrap.classList.toggle('open', open);
+  foldTimer = setTimeout(fitWindow, 560);
+}
+
+// Folded at once, with no animation (each time the calendar opens).
+function resetMedia() {
+  mediaLive = false;
+  media = null;
+  mediaWrap.classList.add('instant');
+  mediaWrap.classList.remove('open');
+  void mediaWrap.offsetWidth;
+  mediaWrap.classList.remove('instant');
+  mediaArtKey = null;
+  mediaTextKey = null;
+  for (const l of document.querySelectorAll('#media-art .layer, #media-bg .layer')) l.remove();
+  cancelAnimationFrame(progressRaf);
+  progressRaf = 0;
+}
+
+// Cover and the blurred backdrop: the new one comes in over the old, which then goes.
+function setArt(url) {
+  const art = $('#media-art');
+  for (const old of art.querySelectorAll('.layer:not(.out)')) {
+    old.classList.remove('in');
+    old.classList.add('out');
+    setTimeout(() => old.remove(), 300);
+  }
+  const bg = $('#media-bg');
+  for (const old of bg.querySelectorAll('.layer')) {
+    old.classList.remove('on');
+    setTimeout(() => old.remove(), 750);
+  }
+  if (!url) return;
+  const cover = document.createElement('div');
+  cover.className = 'layer in';
+  cover.style.backgroundImage = `url("${url}")`;
+  art.appendChild(cover);
+  const back = document.createElement('div');
+  back.className = 'layer';
+  back.style.backgroundImage = `url("${url}")`;
+  bg.appendChild(back);
+  requestAnimationFrame(() => requestAnimationFrame(() => back.classList.add('on')));
+}
+
+// Title and artist: the old ones slide out, the new ones slide in from the other side.
+function setText(title, artist, animated) {
+  const key = title + '\n' + artist;
+  if (key === mediaTextKey) return;
+  mediaTextKey = key;
+  const el = $('#media-text');
+  const apply = () => {
+    $('#media-title').textContent = title;
+    $('#media-title').title = title;
+    $('#media-artist').textContent = artist;
+  };
+  el.getAnimations().forEach((a) => a.cancel());
+  const d = swapDir;
+  swapDir = 1;
+  const out = animated && animate(el, [
+    { opacity: 1, transform: 'none', filter: 'blur(0)' },
+    { opacity: 0, transform: `translateX(${-30 * d}px)`, filter: 'blur(4px)' },
+  ], { duration: 170, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' });
+  if (!out) { apply(); return; }
+  out.finished.then(() => {
+    if (mediaTextKey !== key) return; // overtaken by a newer change
+    apply();
+    animate(el, [
+      { opacity: 0, transform: `translateX(${30 * d}px)`, filter: 'blur(4px)' },
+      { opacity: 1, transform: 'none', filter: 'blur(0)' },
+    ], { duration: 460, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)', fill: 'forwards' });
+  }).catch(() => { /* cancelled */ });
+}
+
+// Progress: apps report the position only when something happens, so it is moved on here,
+// every frame while playing. Big jumps (new track, seek) glide instead of snapping.
+let progressRaf = 0;
+let lastFrac = 0;
+let glideUntil = 0;
+const fmtTime = (s) => { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function mediaPosition(m) {
+  const moving = m.status === 'playing' && m.updated ? (Date.now() - m.updated) / 1000 : 0;
+  return Math.min(m.duration, Math.max(0, m.position + moving));
+}
+function tickProgress() {
+  progressRaf = 0;
+  if (!media || !media.duration) return;
+  const frac = mediaPosition(media) / media.duration;
+  const now = performance.now();
+  if (Math.abs(frac - lastFrac) > 0.03) glideUntil = now + 450;
+  const fill = $('#media-fill');
+  fill.style.transition = now < glideUntil && !reduceMotion.matches ? 'transform 450ms cubic-bezier(0.2, 0.9, 0.25, 1)' : 'none';
+  fill.style.transform = `scaleX(${frac})`;
+  lastFrac = frac;
+  const pos = fmtTime(frac * media.duration);
+  if ($('#media-pos').textContent !== pos) $('#media-pos').textContent = pos;
+  if (media.status === 'playing' && mediaLive) progressRaf = requestAnimationFrame(tickProgress);
+}
+
+function renderMedia(s) {
+  latestMedia = s;
+  if (!mediaLive) return;
+  const next = s && (s.status === 'playing' || s.status === 'paused') && (s.title || s.artist) ? s : null;
+  const wasOpen = mediaWrap.classList.contains('open');
+  media = next;
+  if (!media) { setMediaOpen(false); return; }
+
+  $('#media-app').textContent = media.app || '';
+  setText(media.title || media.artist, media.title ? media.artist : '', wasOpen);
+  const artKey = media.art ? media.artKey : '';
+  if (artKey !== mediaArtKey) { mediaArtKey = artKey; setArt(media.art); }
+
+  const playing = media.status === 'playing';
+  mediaCard.classList.toggle('paused', !playing);
+  const toggle = $('#media-toggle');
+  toggle.setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
+  toggle.disabled = !media.canPlayPause;
+  $('#media-prev').disabled = !media.canPrev;
+  $('#media-next').disabled = !media.canNext;
+
+  $('#media-progress').hidden = !media.duration;
+  if (media.duration) {
+    $('#media-dur').textContent = fmtTime(media.duration);
+    if (!progressRaf) tickProgress();
+  }
+  setMediaOpen(true);
+}
+
+async function mediaCommand(cmd) {
+  const s = await api.mediaControl(cmd);
+  if (s) renderMedia(s);
+}
+$('#media-toggle').onclick = (e) => {
+  const btn = e.currentTarget;
+  btn.classList.remove('ring');
+  void btn.offsetWidth;
+  btn.classList.add('ring');
+  // Flip at once (keeping the position where it is); the real state follows from the app.
+  if (media) {
+    const pos = media.duration ? mediaPosition(media) : media.position;
+    renderMedia({ ...media, status: media.status === 'playing' ? 'paused' : 'playing', position: pos, updated: Date.now() });
+  }
+  mediaCommand('toggle');
+};
+function nudge(btn, dir) {
+  animate(btn.firstElementChild, [
+    { transform: 'translateX(0)' }, { transform: `translateX(${dir * 6}px)` }, { transform: 'translateX(0)' },
+  ], { duration: 360, easing: 'cubic-bezier(0.3, 1.5, 0.5, 1)' });
+}
+$('#media-prev').onclick = (e) => {
+  nudge(e.currentTarget, -1);
+  swapDir = -1;
+  setTimeout(() => { swapDir = 1; }, 3000); // a later, natural track change goes the usual way
+  mediaCommand('prev');
+};
+$('#media-next').onclick = (e) => { nudge(e.currentTarget, 1); swapDir = 1; mediaCommand('next'); };
+api.on('media:state', renderMedia);
+$('#prev').innerHTML = ICONS.back;
+$('#next').innerHTML = ICONS.next;
+$('#prev').onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() - 1, 1); renderCalendar('prev'); };
+$('#next').onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() + 1, 1); renderCalendar('next'); };
+$('.today-head').onclick = () => {
+  const now = new Date();
+  const dir = now < shown ? 'prev' : now.getMonth() !== shown.getMonth() || now.getFullYear() !== shown.getFullYear() ? 'next' : null;
+  shown = now;
+  renderCalendar(dir);
+};
+// Wheel over the calendar flips months too.
+$('.cal').addEventListener('wheel', (e) => {
+  const d = e.deltaY > 0 ? 1 : -1;
+  shown = new Date(shown.getFullYear(), shown.getMonth() + d, 1);
+  renderCalendar(d > 0 ? 'next' : 'prev');
+}, { passive: true });
+
+// The month grid and title slide in from the side we are moving towards.
+function slide(el, dir) {
+  el.classList.remove('slide-next', 'slide-prev');
+  if (!dir) return;
+  void el.offsetWidth;
+  el.classList.add('slide-' + dir);
+}
+
+function renderCalendar(dir) {
+  const today = new Date();
+  const wd = today.toLocaleDateString('ru-RU', { weekday: 'long' });
+  $('#wd').textContent = wd[0].toUpperCase() + wd.slice(1);
+  $('#full').textContent = today.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(' г.', '');
+  const y = shown.getFullYear(), m = shown.getMonth();
+  $('#month').textContent = MONTHS[m] + (y !== today.getFullYear() ? ' ' + y : '');
+
+  const grid = $('#grid');
+  grid.innerHTML = WD.map((d) => `<div class="h">${d}</div>`).join('');
+  const first = new Date(y, m, 1);
+  const offset = (first.getDay() + 6) % 7; // Monday-first
+  const start = new Date(y, m, 1 - offset);
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const el = document.createElement('div');
+    el.className = 'd';
+    if (d.getMonth() !== m) el.classList.add('other');
+    if (i % 7 >= 5) el.classList.add('weekend');
+    if (d.toDateString() === today.toDateString()) el.classList.add('today');
+    el.textContent = d.getDate();
+    grid.appendChild(el);
+  }
+  slide(grid, dir);
+  slide($('#month'), dir);
+}
+
+// ---------------------------------------------------------------- quick settings
+let state = { taskbarHidden: false, darkStyle: true };
+
+$('#qs-center').innerHTML = ICONS.palette;
+// ---- screen recording: one button; the main process closes this menu before recording starts.
+function renderRecord(st) {
+  const b = $('#qs-rec');
+  const status = (st && st.status) || 'idle';
+  const recording = status === 'recording';
+  b.classList.toggle('recording', recording);
+  b.classList.toggle('busy', status === 'starting' || status === 'stopping');
+  b.innerHTML = recording ? ICONS.stop : ICONS.record;
+  b.title = recording ? 'Остановить запись (Ctrl+Shift+Alt+R)' : 'Запись экрана (Ctrl+Shift+Alt+R)';
+}
+renderRecord(null);
+api.recordState().then(renderRecord).catch(() => {});
+api.on('rec:state', renderRecord);
+$('#qs-rec').onclick = () => api.recordToggle();
+$('#qs-lock').innerHTML = ICONS.lock;
+$('#qs-power').innerHTML = ICONS.power;
+$('#pm-ico').innerHTML = ICONS.power;
+$('#t-taskbar .ico').innerHTML = ICONS.taskbar;
+$('#t-dark .ico').innerHTML = ICONS.darkStyle;
+$('#t-hover .ico').innerHTML = ICONS.pointer;
+$('#t-taskmgr .ico').innerHTML = ICONS.taskmgr;
+const itemIcons = { sleep: ICONS.moon, restart: ICONS.restart, shutdown: ICONS.power, logout: ICONS.logout, quit: ICONS.exit };
+document.querySelectorAll('#power-menu .item').forEach((b) => { b.querySelector('.i').innerHTML = itemIcons[b.dataset.act]; });
+
+$('#qs-center').onclick = () => api.system('center'); // the shell's own settings
+$('#qs-lock').onclick = () => api.system('lock');
+$('#qs-power').onclick = () => showView($('#power-menu').hidden ? 'power' : 'toggles');
+
+function flip(el) { el.classList.remove('flip'); void el.offsetWidth; el.classList.add('flip'); }
+$('#t-taskbar').onclick = async () => { flip($('#t-taskbar')); state.taskbarHidden = await api.system('toggle-taskbar'); renderToggles(); };
+$('#t-dark').onclick = async () => { flip($('#t-dark')); state.darkStyle = await api.system('toggle-dark'); renderToggles(); };
+$('#t-taskmgr').onclick = () => api.system('taskmgr'); // an action, not a switch: it stays gray
+$('#t-hover').onclick = async () => { flip($('#t-hover')); state.focusOnHover = await api.system('toggle-hover-focus'); renderToggles(); };
+
+// ---- volume: the slider sets the system volume as it moves; the speaker button opens the list of
+// playback devices (a right click on it mutes, as does the last item of that list)
+const slider = $('#vol-slider');
+function renderVolume() {
+  const v = state.volume;
+  $('#volume-row').hidden = !v; // no audio device
+  if (!v) return;
+  const pct = Math.round(v.level * 100);
+  slider.value = pct;
+  slider.style.setProperty('--v', pct + '%');
+  slider.classList.toggle('muted', v.muted);
+  $('#qs-vol').classList.toggle('muted', v.muted);
+  $('#qs-vol').innerHTML = v.muted || pct === 0 ? ICONS.volumeMute : ICONS.volume;
+  $('#qs-vol').title = 'Вывод звука (правая кнопка — ' + (v.muted ? 'включить' : 'выключить') + ' звук)';
+  $('#am-mute .i').innerHTML = v.muted ? ICONS.volume : ICONS.volumeMute;
+  $('#am-mute .label').textContent = v.muted ? 'Включить звук' : 'Выключить звук';
+}
+// At most one update per frame while dragging.
+let volQueued = false;
+slider.addEventListener('input', () => {
+  const pct = Number(slider.value);
+  state.volume = { ...state.volume, level: pct / 100 };
+  if (state.volume.muted && pct > 0) { state.volume.muted = false; api.setMuted(false); } // moving it unmutes
+  renderVolume();
+  if (volQueued) return;
+  volQueued = true;
+  requestAnimationFrame(() => { volQueued = false; api.setVolume(state.volume.level); });
+});
+slider.addEventListener('change', () => api.setVolume(Number(slider.value) / 100));
+async function toggleMute() {
+  if (!state.volume) return;
+  const v = await api.setMuted(!state.volume.muted);
+  if (v) { state.volume = v; renderVolume(); }
+}
+$('#qs-vol').oncontextmenu = (e) => { e.preventDefault(); toggleMute(); };
+$('#am-mute').onclick = toggleMute;
+
+// ---- playback devices: all that are plugged in now, the one in use ticked. A click moves the sound
+// there; the list stays open, so another one can be tried right away.
+let devicesTimer = null;
+let selecting = 0;
+function renderDevices(list, box = $('#audio-list'), select = selectDevice) {
+  const key = JSON.stringify(list.map((d) => [d.id, d.name, d.detail, d.kind]));
+  if (key !== box.dataset.key) {
+    const before = view === 'audio' && box.offsetParent ? new Set([...box.children].map((b) => b.dataset.id)) : null;
+    box.dataset.key = key;
+    box.textContent = '';
+    for (const d of list) {
+      const b = document.createElement('button');
+      b.className = 'item device';
+      b.dataset.id = d.id;
+      b.setAttribute('role', 'radio');
+      b.title = d.detail ? d.name + ' — ' + d.detail : d.name;
+      b.innerHTML = '<span class="i"></span><span class="names"><div class="n"></div><div class="d"></div></span><span class="mark"></span>';
+      b.querySelector('.i').innerHTML = ICONS[d.kind] || ICONS.speakers;
+      b.querySelector('.n').textContent = d.name;
+      b.querySelector('.d').textContent = d.detail;
+      b.querySelector('.d').hidden = !d.detail;
+      b.querySelector('.mark').innerHTML = ICONS.check;
+      b.onclick = () => select(d.id);
+      box.appendChild(b);
+    }
+    if (!list.length) {
+      const none = document.createElement('div');
+      none.className = 'none';
+      none.textContent = 'Устройства не найдены';
+      box.appendChild(none);
+    }
+    if (before) {
+      fitWindow();
+      for (const b of box.children) if (!before.has(b.dataset.id)) dropIn(b, 0); // just plugged in
+    }
+  }
+  markDevice((list.find((d) => d.current) || {}).id, box);
+}
+function markDevice(id, box = $('#audio-list')) {
+  for (const b of box.querySelectorAll('.device')) {
+    b.classList.toggle('current', b.dataset.id === id);
+    b.setAttribute('aria-checked', String(b.dataset.id === id));
+  }
+}
+async function selectDevice(id) {
+  const turn = ++selecting;
+  markDevice(id); // at once; what Windows says follows
+  const r = await api.selectAudioDevice(id);
+  if (turn !== selecting) return; // another one was picked meanwhile
+  selecting = 0;
+  renderDevices(r.devices);
+  if (r.volume) { state.volume = r.volume; renderVolume(); } // each device has its own volume
+}
+// Headphones plugged in or pulled out while the list is open show up in it.
+async function refreshDevices() {
+  const list = await api.audioDevices();
+  if (!selecting) renderDevices(list);
+}
+function watchDevices(on) {
+  clearInterval(devicesTimer);
+  devicesTimer = on ? setInterval(() => TABS[tab](), 1500) : null;
+}
+
+// ---- microphones: the same list; the switch under it mutes the one programs listen to
+let micMuted = false;
+let micTurn = 0;
+function renderMic(devices, mic) {
+  if (devices) renderDevices(devices, $('#mic-list'), selectMic);
+  if (!mic) return;
+  micMuted = mic.muted;
+  $('#mic-mute').hidden = $('#pane-mic .sep').hidden = !mic.available;
+  $('#mic-mute .i').innerHTML = mic.muted ? ICONS.mic : ICONS.micOff;
+  $('#mic-mute .label').textContent = mic.muted ? 'Включить микрофон' : 'Выключить микрофон';
+  const text = !mic.available ? '' : (mic.muted ? 'Микрофон выключен. ' : '') + (mic.users.length ? 'Сейчас использует: ' + mic.users.join(', ') : 'Сейчас никто не использует');
+  const el = $('#mic-users');
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.hidden = !text;
+  if (view === 'audio' && tab === 'mic') fitWindow();
+}
+async function refreshMic() {
+  const turn = micTurn;
+  const r = await api.microphones();
+  if (r && turn === micTurn) renderMic(r.devices, r.mic);
+}
+async function selectMic(id) {
+  const turn = ++micTurn;
+  markDevice(id, $('#mic-list'));
+  const r = await api.selectMicrophone(id);
+  if (r && turn === micTurn) renderMic(r.devices, r.mic);
+}
+$('#mic-mute').onclick = async () => {
+  const turn = ++micTurn;
+  const mic = await api.setMicMuted(!micMuted);
+  if (turn === micTurn) renderMic(null, mic);
+};
+
+// ---- volume of each program that has sound: its icon mutes it, as the speaker button does for everything
+const programIcons = new Map(); // key -> image address, so a menu opened again has them at once
+const programs = new Map(); // key -> { el, level, muted, touched, queued }
+const PROGRAM_ICON = Math.round(24 * (window.devicePixelRatio || 1));
+function drawProgram(p) {
+  const pct = Math.round(p.level * 100);
+  const s = p.el.querySelector('.slider');
+  if (Number(s.value) !== pct) s.value = pct;
+  s.style.setProperty('--v', pct + '%');
+  s.classList.toggle('muted', p.muted);
+  p.el.classList.toggle('muted', p.muted);
+  p.el.querySelector('.pct').textContent = p.muted ? 'без звука' : pct + ' %';
+  p.el.querySelector('.p-ico').title = p.muted ? 'Включить звук' : 'Выключить звук';
+}
+function addProgram(d) {
+  const el = document.createElement('div');
+  el.className = 'program';
+  el.innerHTML = '<button class="p-ico"><span class="i"></span><span class="off"></span></button><div class="p-main"><div class="p-top"><span class="n"></span><span class="pct"></span></div><input type="range" class="slider" min="0" max="100" step="1"></div>';
+  const holder = el.querySelector('.i');
+  const letter = document.createElement('span');
+  letter.className = 'letter';
+  if (d.key === 'system') letter.innerHTML = ICONS.bell; else letter.textContent = d.name.charAt(0).toUpperCase();
+  holder.appendChild(letter);
+  el.querySelector('.off').innerHTML = ICONS.volumeMute;
+  el.querySelector('.n').textContent = d.name;
+  el.querySelector('.n').title = d.name;
+  const s = el.querySelector('.slider');
+  s.setAttribute('aria-label', 'Громкость: ' + d.name);
+  const p = { el, level: d.level, muted: d.muted, touched: 0, queued: false };
+  s.addEventListener('input', () => {
+    p.touched = Date.now();
+    p.level = Number(s.value) / 100;
+    const unmute = p.muted && p.level > 0; // moving it unmutes
+    if (unmute) p.muted = false;
+    drawProgram(p);
+    if (unmute) api.setProgramVolume(d.key, { muted: false });
+    if (p.queued) return; // at most one a frame
+    p.queued = true;
+    requestAnimationFrame(() => { p.queued = false; api.setProgramVolume(d.key, { level: p.level }); });
+  });
+  el.querySelector('.p-ico').onclick = () => {
+    p.touched = Date.now();
+    p.muted = !p.muted;
+    drawProgram(p);
+    api.setProgramVolume(d.key, { muted: p.muted });
+  };
+  const showIcon = (url) => {
+    const img = new Image();
+    img.draggable = false;
+    img.onload = () => holder.replaceChildren(img);
+    img.src = url;
+  };
+  if (programIcons.has(d.key)) showIcon(programIcons.get(d.key));
+  else if (d.key !== 'system') {
+    api.programIcon(d.key, PROGRAM_ICON).then((url) => { if (url) { programIcons.set(d.key, url); showIcon(url); } }).catch(() => {});
+  }
+  programs.set(d.key, p);
+  return p;
+}
+// Rows keep their places while the list is open: nothing moves away under the pointer.
+function renderPrograms(list) {
+  const box = $('#program-list');
+  const open = view === 'audio' && tab === 'programs';
+  const had = box.childElementCount;
+  for (const [key, p] of programs) if (!list.some((d) => d.key === key)) { p.el.remove(); programs.delete(key); }
+  for (const d of list) {
+    let p = programs.get(d.key);
+    if (!p) {
+      p = addProgram(d);
+      box.appendChild(p.el);
+      if (open && had) dropIn(p.el, 0);
+    } else if (Date.now() - p.touched > 1000) { p.level = d.level; p.muted = d.muted; } // not under the user's hand
+    drawProgram(p);
+  }
+  let none = box.querySelector('.none');
+  if (!list.length && !none) {
+    none = document.createElement('div');
+    none.className = 'none';
+    none.textContent = 'Нет программ со звуком';
+    box.appendChild(none);
+  } else if (list.length && none) none.remove();
+  if (open && box.childElementCount !== had) fitWindow();
+}
+async function refreshPrograms() {
+  const list = await api.programVolumes();
+  if (list) renderPrograms(list);
+}
+
+// ---- the three parts of the sound menu
+const TABS = { out: refreshDevices, programs: refreshPrograms, mic: refreshMic };
+const FIRST_TAB = 'programs';
+let tab = FIRST_TAB;
+let tabWanted = FIRST_TAB;
+function setTab(t) {
+  tab = tabWanted = t;
+  for (const b of document.querySelectorAll('.tab')) {
+    b.classList.toggle('on', b.dataset.tab === t);
+    b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  }
+  for (const name of Object.keys(TABS)) $('#pane-' + name).hidden = name !== t;
+}
+const tabRows = () => [...$('#pane-' + tab).children].flatMap((el) => (el.id.endsWith('-list') ? [...el.children] : [el])).filter((el) => !el.hidden);
+// Fills a tab before it is shown; a slow answer does not hold it back, the rows come in later then.
+function loadTab(t) {
+  if (t === 'programs') { programs.clear(); $('#program-list').textContent = ''; } // anew, those playing first
+  return Promise.race([TABS[t]().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+}
+async function openTab(t) {
+  if (tabWanted === t) return;
+  tabWanted = t;
+  await loadTab(t); // first, so the menu takes its full height at once
+  if (view !== 'audio' || tabWanted !== t) return;
+  const card = $('#quick-panel');
+  const start = card.offsetHeight;
+  if (morph) morph.end();
+  setTab(t);
+  tabRows().forEach((el, i) => dropIn(el, Math.min(i, 8) * 26));
+  const target = card.offsetHeight;
+  if (reduceMotion.matches || start === target) { fitWindow(); return; }
+  api.resizePopover(Math.max(start, target) + 6 + 14);
+  card.classList.add('morphing');
+  const grow = card.animate([{ height: start + 'px' }, { height: target + 'px' }], { duration: 300, easing: GLIDE });
+  const now = morph = { end() {
+    if (morph !== now) return;
+    morph = null;
+    grow.cancel();
+    card.classList.remove('morphing');
+  } };
+  grow.onfinish = () => { now.end(); fitWindow(); };
+}
+for (const b of document.querySelectorAll('.tab')) b.onclick = () => openTab(b.dataset.tab);
+setTab(FIRST_TAB);
+
+$('#qs-vol').onclick = async () => {
+  if (view === 'audio') { showView('toggles'); return; }
+  const from = view;
+  setTab(FIRST_TAB);
+  await loadTab(FIRST_TAB); // first, so the menu opens at its full height
+  if (view === from) showView('audio');
+};
+
+// ---- the list unfolds from the speaker button: the card grows to its new height while the devices
+// drop in one after another, and the tick of the one in use is drawn last.
+const SPRING = 'cubic-bezier(0.34, 1.5, 0.5, 1)';
+const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+function dropIn(el, delay) {
+  animate(el, [{ opacity: 0, transform: 'translateY(-12px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 350, delay, easing: GLIDE, fill: 'backwards' });
+  const icon = el.querySelector('.i svg');
+  if (icon) animate(icon, [{ transform: 'scale(0.3)' }, { transform: 'none' }], { duration: 460, delay: delay + 40, easing: SPRING, fill: 'backwards' });
+}
+function unfoldDevices() {
+  const menu = $('#audio-menu');
+  animate(menu, [{ opacity: 0, transform: 'translateY(-14px) scale(0.92)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: GLIDE });
+  const rows = [menu.querySelector('.tabs'), ...tabRows()];
+  // Once the old view has faded, so their texts never mix; a long list does not take longer.
+  rows.forEach((el, i) => dropIn(el, 80 + Math.min(i, 8) * 34));
+  const tick = menu.querySelector('.device.current .mark path');
+  if (tick) {
+    const n = Math.ceil(tick.getTotalLength()) + 1;
+    animate(tick, [{ strokeDasharray: n, strokeDashoffset: n }, { strokeDasharray: n, strokeDashoffset: 0 }], { duration: 300, delay: 300, easing: GLIDE, fill: 'backwards' });
+  }
+  animate($('#qs-vol svg'), [{ transform: 'scale(0.78)' }, { transform: 'none' }], { duration: 480, easing: SPRING });
+}
+
+let morph = null; // the change of view under way: { grow, end }
+function changeView(from, to, apply) {
+  const card = $('#quick-panel');
+  const start = card.offsetHeight; // also right in the middle of the previous change
+  if (morph) morph.end();
+  const top = from.offsetTop - parseFloat(getComputedStyle(from).marginTop);
+  apply();
+  const target = card.offsetHeight;
+  api.resizePopover(Math.max(start, target) + 6 + 14); // grows first (the extra part is transparent)
+  from.hidden = false;
+  from.classList.add('leaving-view');
+  from.style.top = top + 'px';
+  card.classList.add('morphing');
+  const grow = animate(card, [{ height: start + 'px' }, { height: target + 'px' }], { duration: to.id === 'audio-menu' ? 420 : 320, easing: GLIDE });
+  const fade = animate(from, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 90, easing: 'ease-out', fill: 'forwards' });
+  const now = morph = { grow, end() {
+    if (morph !== now) return;
+    morph = null;
+    grow.cancel();
+    fade.cancel();
+    from.classList.remove('leaving-view');
+    from.style.top = '';
+    from.hidden = true;
+    card.classList.remove('morphing');
+  } };
+  grow.onfinish = () => { now.end(); fitWindow(); };
+}
+
+function renderToggles() {
+  renderVolume();
+  $('#t-taskbar').classList.toggle('on', !state.taskbarHidden);
+  $('#t-taskbar .s').textContent = state.taskbarHidden ? 'Скрыта' : 'Показана';
+  $('#t-dark').classList.toggle('on', state.darkStyle);
+  $('#t-dark .s').textContent = state.darkStyle ? 'Включён' : 'Выключен';
+  $('#t-hover').classList.toggle('on', state.focusOnHover);
+  $('#t-hover .s').textContent = state.focusOnHover ? 'Включён' : 'Выключен';
+}
+
+const CONFIRM = {
+  restart: ['Перезапустить компьютер?', 'Все открытые приложения будут закрыты.', 'Перезапустить'],
+  shutdown: ['Выключить компьютер?', 'Все открытые приложения будут закрыты.', 'Выключить'],
+  logout: ['Завершить сеанс?', 'Вы выйдете из учётной записи Windows.', 'Завершить сеанс'],
+};
+let pending = null;
+
+document.querySelectorAll('#power-menu .item').forEach((b) => {
+  b.onclick = () => {
+    const act = b.dataset.act;
+    if (b.hasAttribute('data-confirm')) {
+      pending = act;
+      const [q, sub, go] = CONFIRM[act];
+      $('#cf-q').textContent = q;
+      $('#cf-sub').textContent = sub;
+      $('#cf-go').textContent = go;
+      showView('confirm');
+    } else {
+      api.system(act);
+    }
+  };
+});
+$('#cf-cancel').onclick = () => { pending = null; showView('power'); };
+$('#cf-go').onclick = () => { if (pending) api.system(pending); pending = null; };
+
+const VIEWS = { toggles: '#toggles', power: '#power-menu', confirm: '#confirm', audio: '#audio-menu' };
+let view = 'toggles';
+function showView(v) {
+  const was = view;
+  view = v;
+  // Into and out of the device list with motion, when the menu is on screen; everything else at once.
+  if (was !== v && (was === 'audio' || v === 'audio') && !reduceMotion.matches && $('#quick-panel').classList.contains('shown')) {
+    changeView($(VIEWS[was]), $(VIEWS[v]), () => setView(v));
+    if (v === 'audio') unfoldDevices();
+    return;
+  }
+  if (morph) morph.end();
+  setView(v);
+  fitWindow();
+}
+function setView(v) {
+  $('#toggles').hidden = v !== 'toggles';
+  $('#power-menu').hidden = v !== 'power';
+  $('#confirm').hidden = v !== 'confirm';
+  $('#audio-menu').hidden = v !== 'audio';
+  $('#qs-power').classList.toggle('on', v === 'power' || v === 'confirm');
+  $('#qs-vol').classList.toggle('on', v === 'audio');
+  $('#qs-vol').setAttribute('aria-expanded', String(v === 'audio'));
+  watchDevices(v === 'audio');
+}
+
+function fitWindow() {
+  if (morph) return; // on its way to another height; fitted at the end
+  const card = document.querySelector('.card:not([hidden])');
+  if (card) api.resizePopover(card.offsetHeight + 6 + 14);
+}
+
+if (navigator.getBattery) {
+  navigator.getBattery().then((b) => {
+    const render = () => {
+      const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
+      $('#bat-info').textContent = desktop ? '' : Math.round(b.level * 100) + ' %';
+    };
+    b.addEventListener('levelchange', render);
+    render();
+  });
+}
+
+// ---------------------------------------------------------------- notifications
+// Windows' notification centre, newest first. A click opens the app it came from and removes it;
+// the cross (or a middle click) only removes it; "Очистить" removes them all.
+const notifList = $('#notif-list');
+const notifIconCache = new Map(); // appId or aumid -> data URL (null: none)
+let notifKey = '';
+const NOTIF_ICON = Math.round(32 * (window.devicePixelRatio || 1));
+
+function timeAgo(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'сейчас';
+  if (s < 3600) return Math.floor(s / 60) + ' мин назад';
+  const d = new Date(ms), now = new Date();
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'вчера, ' + hm;
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + hm;
+}
+
+async function notifIcon(n, holder) {
+  const key = n.appId || n.aumid;
+  if (!key) return;
+  let url = notifIconCache.get(key);
+  if (url === undefined) {
+    try { url = n.appId ? await api.appIcon(n.appId, NOTIF_ICON) : await api.notificationIcon(n.aumid, NOTIF_ICON); } catch { url = null; }
+    notifIconCache.set(key, url || null);
+  }
+  if (!url) return;
+  const img = new Image();
+  img.src = url;
+  img.draggable = false;
+  img.onload = () => { holder.textContent = ''; holder.appendChild(img); };
+}
+
+// Notifications from Windows itself (Windows Security, Windows Update, system services) have no app
+// icon of their own: they get the Windows logo.
+function fromWindows(n) {
+  const aumid = n.aumid || '';
+  if (/^(Windows\.|Microsoft\.Windows\.)/i.test(aumid) && !/!/.test(aumid)) return true;
+  return !n.appId && /^(Безопасность Windows|Windows Security|Центр обновления Windows|Windows Update)$/i.test(n.app || '');
+}
+
+function notifItem(n) {
+  const el = document.createElement('div');
+  el.className = 'notif';
+  el.dataset.id = n.id;
+  const ico = document.createElement('span');
+  ico.className = 'n-ico';
+  if (fromWindows(n)) {
+    ico.classList.add('win-logo');
+    ico.innerHTML = ICONS.windowsLogo;
+  } else {
+    const letter = document.createElement('span');
+    letter.className = 'letter';
+    letter.textContent = (n.app || '?').trim().charAt(0).toUpperCase();
+    ico.appendChild(letter);
+    notifIcon(n, ico);
+  }
+  const head = document.createElement('div');
+  head.className = 'n-head';
+  const app = document.createElement('span'); app.className = 'n-app'; app.textContent = n.app || 'Уведомление';
+  const time = document.createElement('span'); time.className = 'n-time'; time.textContent = timeAgo(n.time); time.dataset.time = n.time;
+  head.append(app, time);
+  const title = document.createElement('div'); title.className = 'n-title'; title.textContent = n.title || n.app || '';
+  const body = document.createElement('div'); body.className = 'n-body'; body.textContent = n.body || '';
+  const close = document.createElement('button');
+  close.className = 'n-close';
+  close.title = 'Убрать';
+  close.innerHTML = ICONS.close;
+  close.onclick = (e) => { e.stopPropagation(); dismissNotif(el, n.id); };
+  el.append(ico, head, title);
+  if (n.body) el.appendChild(body);
+  el.appendChild(close);
+  el.onclick = () => api.openNotification(n.id);
+  el.onauxclick = (e) => { if (e.button === 1) dismissNotif(el, n.id); };
+  return el;
+}
+
+// Leaves with a short slide, then the list is redrawn from Windows' answer.
+function dismissNotif(el, id) {
+  el.classList.add('gone');
+  setTimeout(async () => renderNotifications(await api.dismissNotification(id)), 180);
+}
+
+function renderNotifications(s) {
+  const items = (s && s.items) || [];
+  const key = items.map((n) => n.id).join(',');
+  const empty = !items.length;
+  $('#notif-empty').hidden = !empty;
+  notifList.hidden = empty;
+  $('#notif-foot').hidden = empty;
+  $('#notif-empty-text').textContent = !s ? '' // not read yet (the helper is starting)
+    : s.access && s.access !== 'Allowed' && s.access !== 'Unknown'
+    ? 'Нет доступа к уведомлениям (Параметры → Конфиденциальность → Уведомления)'
+    : 'Нет уведомлений';
+  if (key === notifKey) { // same list: only the times move on
+    for (const t of notifList.querySelectorAll('.n-time')) t.textContent = timeAgo(Number(t.dataset.time));
+    return;
+  }
+  const before = new Set([...notifList.children].map((c) => c.dataset.id));
+  const firstFill = !notifKey;
+  notifKey = key;
+  notifList.textContent = '';
+  for (const n of items) {
+    const el = notifItem(n);
+    // Only new arrivals animate in; the rest stay put when the list is redrawn.
+    if (!firstFill && before.has(n.id)) el.style.animation = 'none';
+    notifList.appendChild(el);
+  }
+}
+$('#notif-clear').onclick = async () => {
+  for (const el of notifList.children) el.classList.add('gone');
+  setTimeout(async () => renderNotifications(await api.clearNotifications()), 200);
+};
+api.on('notifications:state', renderNotifications);
+
+// ---------------------------------------------------------------- show / hide
+// The hidden window's page is still composited (see sleepSoon in overview.js): the player's endless
+// animations and its progress loop would keep the GPU busy. After the closing fade the page
+// puts itself to sleep — nothing painted, nothing running — and wakes with the next card.
+let sleepTimer = null;
+function wake() {
+  clearTimeout(sleepTimer);
+  document.documentElement.classList.remove('asleep');
+}
+function sleepSoon() {
+  clearTimeout(sleepTimer);
+  sleepTimer = setTimeout(() => {
+    document.documentElement.classList.add('asleep');
+    resetMedia(); // also stops the progress loop
+  }, 400);
+}
+
+api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, media: mediaNow, notifications: notifNow, token }) => {
+  wake();
+  resetMedia();
+  if (kind === 'calendar') { notifKey = ''; renderNotifications(notifNow); }
+  latestMedia = kind === 'calendar' ? mediaNow : null;
+  state = { taskbarHidden, darkStyle, focusOnHover, volume };
+  for (const id of ['calendar-panel', 'quick-panel']) {
+    const card = document.getElementById(id);
+    card.classList.remove('shown');
+    card.hidden = true;
+  }
+  const card = $(kind === 'calendar' ? '#calendar-panel' : '#quick-panel');
+  card.classList.remove('leaving');
+  if (kind === 'calendar') { shown = new Date(); renderCalendar(); } else { showView('toggles'); renderToggles(); }
+  card.hidden = false;
+  fitWindow();
+  // The window is shown only after this: its first frame is the hidden card, never the old one.
+  void card.offsetWidth;
+  api.ready(token);
+});
+
+// Now on screen: the card eases in (two frames, so the hidden state is painted first).
+api.on('popover:shown', () => {
+  const card = document.querySelector('.card:not([hidden])');
+  if (card) requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('shown')));
+  // The player unfolds once the calendar itself has eased in.
+  if (card && card.id === 'calendar-panel') {
+    setTimeout(() => {
+      if (card.hidden || !card.classList.contains('shown')) return;
+      mediaLive = true;
+      renderMedia(latestMedia);
+    }, 220);
+  }
+});
+
+// Closing: the card fades up and out; the main process hides the window right after.
+api.on('popover:hide', () => {
+  const card = document.querySelector('.card:not([hidden])');
+  if (!card) return;
+  card.classList.add('leaving');
+  card.classList.remove('shown');
+  mediaLive = false;
+  watchDevices(false);
+  sleepSoon();
+});
+
+addEventListener('keydown', (e) => { if (e.key === 'Escape') api.closePopover(); });

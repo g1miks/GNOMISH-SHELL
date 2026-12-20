@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3a40"/>
+      <stop offset="1" stop-color="#1f1f23"/>
+    </linearGradient>
+    <linearGradient id="ws" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#bg)"/>
+    <!-- top bar with the workspace pill -->
+    <rect x="8" y="8" width="240" height="40" fill="#000"/>
+    <rect x="44" y="23.5" width="34" height="9" rx="4.5" fill="#fff"/>
+    <circle cx="210" cy="28" r="5" fill="#fff" opacity=".85"/>
+  </g>
+  <!-- workspace with two windows -->
+  <rect x="38" y="66" width="180" height="110" rx="16" fill="url(#ws)"/>
+  <rect x="54" y="84" width="72" height="52" rx="8" fill="#fff" opacity=".94"/>
+  <rect x="132" y="102" width="72" height="52" rx="8" fill="#fff" opacity=".7"/>
+  <!-- dash -->
+  <rect x="64" y="192" width="128" height="34" rx="17" fill="#fff" opacity=".16"/>
+  <circle cx="88" cy="209" r="9" fill="#f6d32d"/>
+  <circle cx="116" cy="209" r="9" fill="#e66100"/>
+  <circle cx="144" cy="209" r="9" fill="#2ec27e"/>
+  <circle cx="172" cy="209" r="9" fill="#fff" opacity=".8"/>
+</svg>

@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="theme.css">
+<style>
+  body { background: transparent; padding: 6px 8px 14px; }
+  .card {
+    background: var(--menu-bg);
+    border: 1px solid var(--menu-border);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    color: var(--fg);
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+    transform-origin: 50% 0;
+    transition: opacity 160ms var(--ease), transform 240ms var(--ease-out);
+  }
+  .card.shown { opacity: 1; transform: none; }
+  .card.leaving { transform: translateY(-6px) scale(0.98); transition: opacity 120ms var(--ease), transform 140ms var(--ease); pointer-events: none; }
+  .card.shown .stagger > * { animation: rise 320ms var(--ease-out) backwards; }
+  .card.shown .stagger > :nth-child(2) { animation-delay: 40ms; }
+  .card.shown .stagger > :nth-child(3) { animation-delay: 80ms; }
+  .card.shown .stagger > :nth-child(4) { animation-delay: 120ms; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes viewIn { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+  @keyframes slideFromRight { from { opacity: 0; transform: translateX(28px); } }
+  @keyframes slideFromLeft { from { opacity: 0; transform: translateX(-28px); } }
+  @keyframes pop { 50% { transform: scale(0.94); } }
+  [hidden] { display: none !important; }
+  html.asleep body { display: none; } /* closed: nothing to paint (see sleepSoon in popover.js) */
+
+  /* ---------- calendar */
+  #calendar-panel {
+    border-radius: var(--radius-menu);
+    display: grid;
+    grid-template-columns: 1fr 296px;
+    min-height: 330px;
+  }
+  /* Notifications: Windows' notification centre. The column never sets the card's height (the
+     calendar does): the list scrolls inside it. */
+  .notifications {
+    position: relative; min-width: 0;
+    border-right: 1px solid var(--menu-border);
+  }
+  .notif-empty {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    color: var(--fg-faint); font-weight: 700; padding: 16px; text-align: center;
+  }
+  .notif-list {
+    position: absolute; inset: 0 0 52px 0; overflow-y: auto; overflow-x: hidden;
+    padding: 10px 8px 4px 10px; display: flex; flex-direction: column; gap: 8px;
+    scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  .notif-list[hidden] + .notif-foot { display: none; }
+  .notif {
+    position: relative; flex: none;
+    display: grid; grid-template-columns: 32px 1fr; gap: 4px 10px;
+    padding: 10px 12px; border-radius: 14px; background: var(--pill-bg);
+    text-align: left; cursor: default;
+    transition: background-color 160ms var(--ease), transform 160ms var(--ease-out), opacity 200ms var(--ease);
+    animation: rise 260ms var(--ease-out) backwards;
+  }
+  .notif:hover { background: var(--pill-hover); }
+  .notif:active { transform: scale(0.985); }
+  .notif.gone { opacity: 0; transform: translateX(40px); }
+  .notif .n-ico { grid-row: 1 / span 3; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--fg-dim); overflow: hidden; }
+  .notif .n-ico img { width: 32px; height: 32px; object-fit: contain; }
+  .notif .n-ico.win-logo svg.icon { width: 26px; height: 26px; }
+  .notif .n-ico .letter { width: 32px; height: 32px; border-radius: 8px; background: rgba(255, 255, 255, 0.12); display: grid; place-items: center; font-weight: 700; color: var(--fg); }
+  .notif .n-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; padding-right: 22px; font-size: 12px; color: var(--fg-dim); }
+  .notif .n-app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notif .n-time { flex: none; color: var(--fg-faint); }
+  .notif .n-title {
+    font-weight: 700; font-size: 13px; line-height: 1.3; min-width: 0; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .notif .n-body {
+    font-size: 12.5px; line-height: 1.35; color: var(--fg-dim); min-width: 0; white-space: pre-line; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .notif .n-close {
+    position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--fg-dim); opacity: 0;
+    transition: opacity 120ms var(--ease), background-color 120ms var(--ease);
+  }
+  .notif:hover .n-close, .notif .n-close:focus-visible { opacity: 1; }
+  .notif .n-close:hover { background: rgba(255, 255, 255, 0.14); color: var(--fg); }
+  .notif .n-close svg.icon { width: 12px; height: 12px; }
+  .notif-foot { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; display: flex; align-items: center; justify-content: center; }
+  .notif-clear {
+    height: 32px; padding: 0 18px; border-radius: 99px; background: var(--pill-bg); font-weight: 700; font-size: 13px;
+    transition: background-color 160ms var(--ease), transform 160ms var(--ease-out);
+  }
+  .notif-clear:hover { background: var(--pill-hover); }
+  .notif-clear:active { transform: scale(0.95); }
+  .side { display: flex; flex-direction: column; min-width: 0; }
+
+  /* ---------- media player, under the month */
+  /* Unfolds with the grid-rows trick (0fr -> 1fr animates to the content's real height). */
+  .media-wrap {
+    --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+    display: grid; grid-template-rows: 0fr;
+    transition: grid-template-rows 480ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+  .media-wrap.open { grid-template-rows: 1fr; }
+  .media-wrap.instant, .media-wrap.instant * { transition: none !important; }
+  .media-clip { min-height: 0; overflow: hidden; }
+  .media {
+    position: relative; isolation: isolate; overflow: hidden;
+    margin: 0 12px 12px; padding: 12px 14px 8px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    opacity: 0; transform: translateY(16px) scale(0.94);
+    transition: opacity 220ms var(--ease), transform 520ms var(--spring);
+  }
+  .media-wrap.open .media { opacity: 1; transform: none; transition-delay: 70ms; }
+  /* Inner parts arrive one after another. */
+  .media-head, .media-body, .media-progress, .media-controls {
+    opacity: 0; transform: translateY(10px);
+    transition: opacity 260ms var(--ease), transform 460ms var(--spring);
+  }
+  .media-wrap.open .media-head { opacity: 1; transform: none; transition-delay: 120ms; }
+  .media-wrap.open .media-body { opacity: 1; transform: none; transition-delay: 170ms; }
+  .media-wrap.open .media-progress { opacity: 1; transform: none; transition-delay: 220ms; }
+  .media-wrap.open .media-controls { opacity: 1; transform: none; transition-delay: 260ms; }
+
+  /* Backdrop: the cover, blurred and slowly drifting while it plays; covers cross-fade. */
+  .media-bg { position: absolute; inset: -40px; z-index: -1; pointer-events: none; }
+  .media-bg .layer {
+    position: absolute; inset: 0;
+    background: center / cover no-repeat;
+    filter: blur(26px) saturate(1.9);
+    opacity: 0; transition: opacity 700ms var(--ease);
+    animation: drift 16s ease-in-out infinite alternate;
+  }
+  .media-bg .layer.on { opacity: 0.5; }
+  .media-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(20, 20, 24, 0.25), rgba(20, 20, 24, 0.55)); }
+  .media.paused .media-bg .layer { animation-play-state: paused; }
+  @keyframes drift {
+    from { transform: scale(1.05) rotate(0deg) translate(0, 0); }
+    to { transform: scale(1.3) rotate(10deg) translate(12px, -8px); }
+  }
+
+  .media-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
+  .media-app { font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Equalizer: bounces while playing, settles flat when paused. */
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; flex: none; }
+  .eq i {
+    width: 3px; height: 100%; border-radius: 2px; background: var(--accent);
+    transform-origin: 50% 100%; transform: scaleY(0.25);
+    animation: eq 820ms ease-in-out infinite alternate;
+    transition: transform 300ms var(--ease);
+  }
+  .eq i:nth-child(2) { animation-duration: 620ms; animation-delay: -300ms; }
+  .eq i:nth-child(3) { animation-duration: 980ms; animation-delay: -120ms; }
+  .eq i:nth-child(4) { animation-duration: 720ms; animation-delay: -480ms; }
+  .media.paused .eq i { animation: none; transform: scaleY(0.25); }
+  @keyframes eq { from { transform: scaleY(0.2); } to { transform: scaleY(1); } }
+
+  .media-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .media-art {
+    position: relative; flex: none; width: 58px; height: 58px; border-radius: 10px;
+    background: var(--pill-bg);
+    display: grid; place-items: center; color: var(--fg-faint);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    transition: transform 500ms var(--spring), filter 400ms var(--ease), box-shadow 400ms var(--ease);
+  }
+  .media.paused .media-art { transform: scale(0.9); filter: saturate(0.55) brightness(0.85); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+  .media-art svg.icon { width: 24px; height: 24px; }
+  .media-art .layer { position: absolute; inset: 0; border-radius: inherit; background: center / cover no-repeat; background-color: var(--pill-bg); }
+  .media-art .layer.in { animation: coverIn 560ms var(--spring) both; }
+  .media-art .layer.out { animation: coverOut 260ms var(--ease) both; }
+  @keyframes coverIn { from { opacity: 0; transform: scale(0.6) rotate(-8deg); } }
+  @keyframes coverOut { to { opacity: 0; transform: scale(1.12); } }
+
+  .media-text { min-width: 0; flex: 1; }
+  .media-title, .media-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .media-title { font-weight: 700; }
+  .media-artist { color: rgba(255, 255, 255, 0.72); font-size: 13px; margin-top: 2px; }
+
+  .media-progress { margin-top: 12px; }
+  .media-progress .bar { height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+  .media-progress .fill { height: 100%; border-radius: inherit; background: #fff; transform-origin: 0 50%; transform: scaleX(0); }
+  .media-progress .times { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.6); font-variant-numeric: tabular-nums; }
+
+  .media-controls { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 6px; }
+  .media-btn {
+    position: relative;
+    width: 34px; height: 34px; border-radius: 50%;
+    display: grid; place-items: center;
+    transition: background-color 140ms var(--ease), transform 220ms var(--spring), opacity 200ms var(--ease);
+  }
+  .media-btn:hover { background: rgba(255, 255, 255, 0.12); transform: scale(1.08); }
+  .media-btn:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.88); transition-duration: 80ms; }
+  .media-btn.play { width: 42px; height: 42px; background: #fff; color: #111; }
+  .media-btn.play:hover { background: #fff; transform: scale(1.1); }
+  .media-btn.play:active { transform: scale(0.86); }
+  .media-btn:disabled { opacity: 0.25; pointer-events: none; }
+  /* Play <-> pause: the two icons trade places with a turn. */
+  .media-btn.play .ic { position: absolute; display: grid; place-items: center; transition: transform 420ms var(--spring), opacity 200ms var(--ease); }
+  .media-btn.play .ic-pause { opacity: 0; transform: scale(0.3) rotate(-90deg); }
+  .media:not(.paused) .media-btn.play .ic-pause { opacity: 1; transform: none; }
+  .media:not(.paused) .media-btn.play .ic-play { opacity: 0; transform: scale(0.3) rotate(90deg); }
+  /* A ring that spreads out from the play button when pressed. */
+  .media-btn.play::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); opacity: 0; pointer-events: none;
+  }
+  .media-btn.play.ring::after { animation: ring 560ms var(--ease-out); }
+  @keyframes ring { from { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); } to { opacity: 0; box-shadow: 0 0 0 14px rgba(255, 255, 255, 0); } }
+  .notifications svg.icon { width: 56px; height: 56px; stroke-width: 1; }
+  .cal { padding: 14px 14px 12px; }
+  .today-head { padding: 2px 8px 10px; border-radius: 10px; }
+  .today-head .wd { color: var(--fg-dim); font-size: 13px; font-weight: 700; }
+  .today-head .full { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .month-nav { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 6px; }
+  .month-nav span { font-weight: 700; }
+  .round {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center;
+  }
+  .round { transition: background-color 120ms var(--ease), transform 160ms var(--ease-out); }
+  .round:hover { background: var(--item-hover); }
+  .round:active { background: var(--item-active); transform: scale(0.9); }
+  .month-nav span { display: inline-block; }
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .card.shown .slide-next { animation: slideFromRight 260ms var(--ease-out); }
+  .card.shown .slide-prev { animation: slideFromLeft 260ms var(--ease-out); }
+  .grid .d { transition: background-color 120ms var(--ease), transform 160ms var(--ease-out); }
+  .grid .d:hover { transform: scale(1.08); }
+  .grid .h { font-size: 12px; color: var(--fg-faint); font-weight: 700; padding: 6px 0; }
+  .grid .d {
+    font-size: 13px; height: 32px; width: 32px; margin: 0 auto; border-radius: 50%;
+    display: grid; place-items: center; font-variant-numeric: tabular-nums;
+  }
+  .grid .d:hover { background: var(--item-hover); }
+  .grid .d.other { color: var(--fg-faint); }
+  .grid .d.weekend:not(.other) { color: var(--fg-dim); }
+  .grid .d.today { background: var(--accent); color: #fff; font-weight: 700; }
+
+  /* ---------- quick settings */
+  #quick-panel { position: relative; border-radius: var(--radius-qs); padding: 12px; }
+  /* While the device list unfolds (changeView in popover.js): the card's height is animated and the
+     view that leaves lies over the new one, fading. */
+  #quick-panel.morphing { overflow: hidden; }
+  #quick-panel.morphing > .toggles { animation-delay: 80ms; animation-fill-mode: backwards; } /* after the list has faded */
+  #quick-panel > .leaving-view { position: absolute; left: 12px; right: 12px; pointer-events: none; animation: none; }
+  .qs-top { display: flex; align-items: center; gap: 8px; }
+  /* The volume control fills the top row left of the three round buttons; the spacer only keeps the
+     buttons at the right when there is no audio device (the volume row is hidden then). */
+  .qs-top .spacer { flex: 0 0 0; }
+  .qs-top .volume[hidden] + .spacer { flex: 1; }
+  .qs-top .info { padding-left: 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
+  /* No battery (a desktop PC): the empty label must not take its padding and flex gap at the left
+     edge — the volume button should sit as close to the edge as the round buttons do at the right. */
+  .qs-top .info:empty { display: none; }
+  .circle {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--pill-bg);
+    display: grid; place-items: center;
+    transition: background-color 120ms var(--ease), transform 180ms var(--ease-out);
+  }
+  .circle:hover { background: var(--pill-hover); transform: scale(1.06); }
+  .circle:active { transform: scale(0.9); }
+  .circle.on { background: var(--item-active); }
+  .circle svg.icon { transition: transform 320ms var(--ease-out); }
+  #qs-power.on svg.icon { transform: rotate(-90deg); }
+  #qs-center:hover svg.icon { transform: rotate(-20deg); }
+  /* Screen recording: the dot is red; while recording the whole button turns red and shows "stop". */
+  #qs-rec svg.icon circle[fill] { fill: #ff6b5e; transition: transform 240ms var(--ease-out); transform-origin: 8px 8px; }
+  #qs-rec:hover svg.icon circle[fill] { transform: scale(1.18); }
+  #qs-rec.recording { background: var(--destructive); color: #fff; animation: recPulse 1.6s var(--ease) infinite; }
+  #qs-rec.recording:hover { background: #f0343c; }
+  #qs-rec.busy { opacity: 0.6; pointer-events: none; }
+  @keyframes recPulse { 50% { box-shadow: 0 0 0 5px rgba(224, 27, 36, 0.25); } }
+
+  .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .toggle {
+    height: 52px; border-radius: 99px; background: var(--pill-bg);
+    display: flex; align-items: center; gap: 12px; padding: 0 16px; text-align: left;
+    transition: background-color 200ms var(--ease), transform 160ms var(--ease-out);
+  }
+  .toggle:hover { background: var(--pill-hover); }
+  .toggle:active { transform: scale(0.96); }
+  .toggle.flip { animation: pop 260ms var(--ease-out); }
+  .toggle.on { background: var(--accent); }
+  .toggle .ico svg.icon { transition: transform 300ms var(--ease-out); }
+  .toggle.flip .ico svg.icon { transform: rotate(180deg); }
+  .toggle.on:hover { background: var(--accent-hover); }
+  .toggle .t { font-weight: 700; font-size: 13px; line-height: 1.2; }
+  .toggle .s { font-size: 12px; color: var(--fg-dim); line-height: 1.2; }
+  .toggle.on .s { color: rgba(255, 255, 255, 0.85); }
+
+  /* Volume: the button that opens the list of playback devices + slider, in the top row. */
+  .volume { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; margin-right: 6px; }
+  .volume .circle { flex: none; }
+  .volume .circle.muted { color: var(--fg-dim); }
+  /* Its motion comes from popover.js, item by item. */
+  #audio-menu, #audio-menu .item { animation: none; }
+  #audio-menu { transform-origin: 11px 0; } /* under the speaker button */
+  .tabs { display: flex; gap: 2px; padding: 3px; margin: 0 0 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.22); }
+  .tab {
+    flex: 1; height: 30px; border-radius: 99px; font-size: 13px; font-weight: 700; color: var(--fg-dim);
+    transition: background-color 160ms var(--ease), color 160ms var(--ease), transform 160ms var(--ease-out);
+  }
+  .tab:hover { background: var(--item-hover); }
+  .tab:active { transform: scale(0.96); }
+  .tab.on { background: var(--item-active); color: var(--fg); }
+  .program { display: flex; align-items: center; gap: 10px; padding: 5px 10px 1px 6px; }
+  .program .p-ico { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; position: relative; transition: background-color 120ms var(--ease), transform 160ms var(--ease-out); }
+  .program .p-ico:hover { background: var(--item-hover); }
+  .program .p-ico:active { transform: scale(0.9); }
+  .program .p-ico img { width: 24px; height: 24px; object-fit: contain; display: block; }
+  .program .letter { width: 24px; height: 24px; border-radius: 7px; background: rgba(255, 255, 255, 0.12); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
+  .program .off { position: absolute; right: 1px; bottom: 1px; width: 17px; height: 17px; border-radius: 50%; background: #1e1e1e; display: none; place-items: center; }
+  .program .off svg.icon { width: 11px; height: 11px; }
+  .program.muted .off { display: grid; }
+  .program.muted .p-ico img, .program.muted .letter { opacity: 0.45; }
+  .program .p-main { flex: 1; min-width: 0; }
+  .program .p-top { display: flex; gap: 8px; font-size: 13px; line-height: 1.25; }
+  .program .p-top .n { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .program .p-top .pct { flex: none; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+  .program .slider { display: block; width: 100%; height: 26px; }
+  #mic-users { padding: 4px 12px 8px; color: var(--fg-dim); font-size: 12.5px; line-height: 1.35; }
+  #audio-list, #program-list, #mic-list { max-height: 320px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+  /* No step to the right on hover, as the other menus' items do: this list scrolls, and the step made it
+     wider than itself (a scroll bar appeared along the bottom). The icon answers instead. */
+  .item.device:hover { transform: none; }
+  .device .i { flex: none; display: grid; place-items: center; transition: transform 220ms var(--ease-out); }
+  .device:hover .i { transform: scale(1.15); }
+  .device .names { flex: 1; min-width: 0; }
+  .device .n, .device .d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .device .n { font-weight: 700; font-size: 13px; line-height: 1.25; }
+  .device .d { font-size: 12px; line-height: 1.25; color: var(--fg-dim); }
+  .device .mark { flex: none; color: var(--accent); opacity: 0; transform: scale(0.5); transition: opacity 140ms var(--ease), transform 240ms var(--ease-out); }
+  .device.current .mark { opacity: 1; transform: none; }
+  .submenu .sep { height: 1px; margin: 6px 10px; background: var(--menu-border); }
+  .submenu .none { padding: 4px 12px 10px; color: var(--fg-dim); font-size: 13px; }
+  .slider {
+    --v: 0%;
+    flex: 1; min-width: 0; height: 38px; margin: 0;
+    -webkit-appearance: none; appearance: none; background: transparent; cursor: default;
+  }
+  .slider:focus { outline: none; }
+  .slider::-webkit-slider-runnable-track {
+    height: 8px; border-radius: 99px;
+    background: linear-gradient(to right, var(--accent) var(--v), var(--pill-bg) var(--v));
+  }
+  .slider.muted::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, var(--fg-faint) var(--v), var(--pill-bg) var(--v));
+  }
+  .slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    transition: transform 140ms var(--ease-out);
+  }
+  .slider:hover::-webkit-slider-thumb { transform: scale(1.12); }
+  .slider:active::-webkit-slider-thumb { transform: scale(0.94); }
+  .slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .toggles, .submenu, .confirm { animation: viewIn 220ms var(--ease-out); }
+  .submenu .item { animation: rise 260ms var(--ease-out) backwards; }
+  .submenu .item:nth-child(3) { animation-delay: 25ms; }
+  .submenu .item:nth-child(4) { animation-delay: 50ms; }
+  .submenu .item:nth-child(5) { animation-delay: 75ms; }
+  .submenu .item:nth-child(6) { animation-delay: 100ms; }
+  .item { transition: background-color 100ms var(--ease), transform 160ms var(--ease-out); }
+  .item:hover { transform: translateX(2px); }
+  .submenu { margin-top: 12px; background: rgba(255, 255, 255, 0.06); border-radius: 18px; padding: 8px; }
+  .submenu .head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 10px; font-weight: 700; }
+  .submenu .head .ico { width: 30px; height: 30px; border-radius: 50%; background: var(--item-active); display: grid; place-items: center; }
+  .item {
+    width: 100%; display: flex; align-items: center; gap: 12px;
+    padding: 9px 12px; border-radius: 10px; text-align: left;
+  }
+  .item:hover { background: var(--item-hover); }
+  .item:active { background: var(--item-active); }
+  .item.danger { color: #ff7b63; }
+
+  .confirm { margin-top: 12px; padding: 10px 6px 4px; text-align: center; }
+  .confirm .q { font-size: 16px; font-weight: 700; }
+  .confirm .sub { color: var(--fg-dim); margin: 6px 0 16px; }
+  .confirm .row { display: flex; gap: 10px; }
+  .confirm .row button { flex: 1; height: 38px; border-radius: 10px; background: var(--pill-bg); font-weight: 700; }
+  .confirm .row button:hover { background: var(--pill-hover); }
+  .confirm .row button.go { background: var(--destructive); }
+  .confirm .row button.go:hover { background: #f0303a; }
+</style>
+</head>
+<body>
+  <div class="card" id="calendar-panel" hidden>
+    <div class="notifications">
+      <div class="notif-empty" id="notif-empty"><span id="bell"></span><span id="notif-empty-text">Нет уведомлений</span></div>
+      <div class="notif-list" id="notif-list" hidden></div>
+      <div class="notif-foot" id="notif-foot" hidden><button class="notif-clear" id="notif-clear">Очистить</button></div>
+    </div>
+    <div class="side">
+      <div class="cal stagger">
+        <div class="today-head"><div class="wd" id="wd"></div><div class="full" id="full"></div></div>
+        <div class="month-nav">
+          <button class="round" id="prev" aria-label="Предыдущий месяц"></button>
+          <span id="month"></span>
+          <button class="round" id="next" aria-label="Следующий месяц"></button>
+        </div>
+        <div class="grid" id="grid"></div>
+      </div>
+
+      <!-- Media player under the month: unfolds when something plays, folds away when it stops. -->
+      <div class="media-wrap" id="media-wrap">
+        <div class="media-clip">
+          <div class="media paused" id="media">
+            <div class="media-bg" id="media-bg"></div>
+            <div class="media-head">
+              <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="media-app" id="media-app"></span>
+            </div>
+            <div class="media-body">
+              <div class="media-art" id="media-art"></div>
+              <div class="media-text" id="media-text">
+                <div class="media-title" id="media-title"></div>
+                <div class="media-artist" id="media-artist"></div>
+              </div>
+            </div>
+            <div class="media-progress" id="media-progress" hidden>
+              <div class="bar"><div class="fill" id="media-fill"></div></div>
+              <div class="times"><span id="media-pos">0:00</span><span id="media-dur">0:00</span></div>
+            </div>
+            <div class="media-controls">
+              <button class="media-btn" id="media-prev" aria-label="Предыдущий трек"></button>
+              <button class="media-btn play" id="media-toggle" aria-label="Воспроизвести"><span class="ic ic-play"></span><span class="ic ic-pause"></span></button>
+              <button class="media-btn" id="media-next" aria-label="Следующий трек"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="quick-panel" hidden>
+    <div class="qs-top stagger">
+      <span class="info" id="bat-info"></span>
+      <div class="volume" id="volume-row" hidden>
+        <button class="circle" id="qs-vol" aria-haspopup="true" aria-expanded="false" title="Вывод звука"></button>
+        <input type="range" class="slider" id="vol-slider" min="0" max="100" step="1" value="0" aria-label="Громкость">
+      </div>
+      <span class="spacer"></span>
+      <button class="circle" id="qs-rec" title="Запись экрана (Ctrl+Shift+Alt+R)"></button>
+      <button class="circle" id="qs-center" title="Gnomish Центр"></button>
+      <button class="circle" id="qs-lock" title="Заблокировать"></button>
+      <button class="circle" id="qs-power" title="Выключение"></button>
+    </div>
+
+    <div class="toggles" id="toggles">
+      <button class="toggle" id="t-taskbar"><span class="ico"></span><span><div class="t">Панель задач</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-dark"><span class="ico"></span><span><div class="t">Тёмный стиль</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-hover" title="Окно под мышью становится активным без щелчка"><span class="ico"></span><span><div class="t">Фокус при наведении</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-taskmgr"><span class="ico"></span><span><div class="t">Диспетчер задач</div><div class="s">Открыть</div></span></button>
+    </div>
+
+    <div class="submenu" id="audio-menu" hidden>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="programs">Программы</button>
+        <button class="tab" role="tab" data-tab="out">Вывод звука</button>
+        <button class="tab" role="tab" data-tab="mic">Микрофон</button>
+      </div>
+      <div class="pane" id="pane-out" hidden>
+        <div id="audio-list" role="radiogroup" aria-label="Вывод звука"></div>
+        <div class="sep"></div>
+        <button class="item" id="am-mute"><span class="i"></span><span class="label"></span></button>
+      </div>
+      <div class="pane" id="pane-programs">
+        <div id="program-list"></div>
+      </div>
+      <div class="pane" id="pane-mic" hidden>
+        <div id="mic-list" role="radiogroup" aria-label="Микрофон"></div>
+        <div id="mic-users"></div>
+        <div class="sep"></div>
+        <button class="item" id="mic-mute"><span class="i"></span><span class="label"></span></button>
+      </div>
+    </div>
+
+    <div class="submenu" id="power-menu" hidden>
+      <div class="head"><span class="ico" id="pm-ico"></span>Выключение</div>
+      <button class="item" data-act="sleep"><span class="i"></span>Ждущий режим</button>
+      <button class="item" data-act="restart" data-confirm><span class="i"></span>Перезапустить…</button>
+      <button class="item" data-act="shutdown" data-confirm><span class="i"></span>Выключить…</button>
+      <button class="item" data-act="logout" data-confirm><span class="i"></span>Завершить сеанс…</button>
+      <button class="item danger" data-act="quit"><span class="i"></span>Закрыть оболочку</button>
+    </div>
+
+    <div class="confirm" id="confirm" hidden>
+      <div class="q" id="cf-q"></div>
+      <div class="sub" id="cf-sub"></div>
+      <div class="row"><button id="cf-cancel">Отмена</button><button class="go" id="cf-go"></button></div>
+    </div>
+  </div>
+<script src="icons.js"></script>
+<script src="prefs.js"></script>
+<script src="popover.js"></script>
+</body>
+</html>
