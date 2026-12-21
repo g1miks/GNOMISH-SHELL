@@ -79,6 +79,39 @@ body.closing #wallpaper { opacity: 0; transition: box-shadow var(--close-ms) var
 
 .no-anim, .no-anim * { transition: none !important; }
 
+/* ------------------------------------------------------------ workspaces
+   The neighbours of the one on screen look in from the sides, and all of them lie in the strip on top. */
+.ws-side { position: absolute; top: 0; width: 100%; height: 100%; border-radius: 18px; }
+.ws-side.prev { right: calc(100% + var(--ws-gap)); }
+.ws-side.next { left: calc(100% + var(--ws-gap)); }
+.ws-side .wins, .ws-thumb .minis { pointer-events: none; }
+.paper { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; background: #3a3a3a center / cover no-repeat; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); }
+.ws-side::after, .ws-thumb::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; transition: box-shadow 160ms var(--ease), background-color 160ms var(--ease); }
+.ws-side:hover::after { background: rgba(255, 255, 255, 0.06); }
+
+#strip {
+  position: fixed; left: 0; right: 0; display: flex; justify-content: center; gap: 12px;
+  transition: opacity 200ms var(--ease), transform var(--open-ms) var(--ease-out);
+}
+body:not(.desks) #strip { display: none; }
+.ws-thumb {
+  position: relative; flex: none; height: 100%; border-radius: 8px;
+  transition: transform 200ms var(--ease-out), margin 220ms var(--ease-out), opacity 180ms var(--ease);
+}
+.ws-thumb .paper { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
+.ws-thumb .minis { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+.ws-thumb .mini { position: absolute; border-radius: 2px; overflow: hidden; background: #303034; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); display: grid; place-items: center; }
+.ws-thumb .mini img { width: 100%; height: 100%; display: block; }
+.ws-thumb .mini img.ico { width: 18px; height: 18px; }
+.ws-thumb:hover, .ws-thumb.drop { transform: scale(1.05); }
+.ws-thumb.on::after { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.9); }
+.ws-side.drop::after, .ws-thumb.drop::after { background: rgba(255, 255, 255, 0.14); box-shadow: inset 0 0 0 3px var(--accent); }
+.ws-thumb.appear { animation: fadeIn 260ms var(--ease); }
+.ws-thumb.gone { opacity: 0; transform: scale(0.7); pointer-events: none; }
+body.mode-apps #strip, body.mode-search #strip, body.pre-open #strip, body.closing #strip { opacity: 0; pointer-events: none; }
+body.pre-open #strip, body.closing #strip { transform: translateY(-30px); }
+body.closing #strip { transition-duration: 160ms; }
+
 /* ------------------------------------------------------------ window previews
    Each preview is sized to its slot; placement (and the fly-in/out over the real window) is a
    transform only, so it runs on the compositor. */
@@ -99,6 +132,9 @@ body.closing #wallpaper { opacity: 0; transition: box-shadow var(--close-ms) var
 }
 .win .frame img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
 .win .frame .under { z-index: 0; }
+/* Its part of the one picture all previews are cut from (live-previews.js), over the still one. */
+.win .frame .live { position: absolute; z-index: 2; max-width: none; object-fit: fill; visibility: hidden; pointer-events: none; }
+.win .frame .live.on { visibility: visible; }
 .win .frame img.thumb.fresh { animation: fadeIn 220ms var(--ease); }
 .win .frame .ph { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(48, 48, 52, 0.95); }
 .win .frame .ph img { width: 50px; height: 50px; opacity: 0.9; }
@@ -261,8 +297,9 @@ body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
 .launch { animation: launchOut 300ms var(--ease-out) forwards; }
 
 #tooltip {
-  position: fixed; padding: 5px 11px; border-radius: 8px; background: rgba(28, 28, 32, 0.96);
-  font-size: 13px; white-space: nowrap; pointer-events: none; opacity: 0;
+  position: fixed; padding: 6px 12px 7px; border-radius: 12px; background: var(--menu-bg); /* as tip.css */
+  border: 1px solid var(--menu-border); box-shadow: 0 5px 16px rgba(0, 0, 0, 0.45);
+  font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; opacity: 0;
   transform: translate(-50%, 6px) scale(0.96);
   transition: opacity 140ms var(--ease), transform 180ms var(--ease-out), left 160ms var(--ease-out);
   z-index: 20;

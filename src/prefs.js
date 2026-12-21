@@ -35,6 +35,9 @@ const DEFAULTS = {
   showNetwork: true,
   showVolume: true,
   dockSize: 'medium',    // small, medium, large
+  livePreviews: true,    // the previews in the overview and in Alt+Tab move (live-previews.js)
+  workspaces: true,      // GNOME's workspaces on Windows' virtual desktops (desktops.js)
+  altTab: true,          // Alt+Tab is the shell's own (switcher.js); off: Windows' switcher
   dockZoom: true,        // dock icons swell under the pointer
   gridSize: 'medium',    // icons of the app grid: small, medium, large
   winKey: true,          // a tap of Win opens the overview; off: Windows' own Start menu

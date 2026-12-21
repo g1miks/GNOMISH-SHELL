@@ -71,3 +71,63 @@ test('end task: a running program ends', { skip: process.platform !== 'win32' },
   assert.equal(processes.end(processes.details(child.pid).exe, child.pid), true);
   assert.equal(await exited, 1);
 });
+test('live previews: the pictures lie side by side without touching', () => {
+  const { pack } = require('../src/live-previews');
+  const items = [[900, 500], [900, 480], [640, 700], [300, 200], [1800, 1000]].map(([w, h], id) => ({ id, w, h }));
+  const { width, height, at } = pack(items);
+  const all = [...at.values()];
+  assert.equal(all.length, items.length);
+  for (const [i, a] of all.entries()) {
+    assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= width && a.y + a.h <= height);
+    for (const b of all.slice(i + 1)) assert.ok(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+  }
+});
+test('Alt+Tab: opens, moves, closes, and leaves other keys alone', () => {
+  const { makeAltTab, VK } = require('../src/alttab');
+  const f = makeAltTab();
+  let open = false, now = 0;
+  const key = (vk, how, more = {}) => {
+    const r = f({ vk, down: how === 'down', up: how === 'up', alt: true, ctrl: false, win: false, shift: false, open, now: now += 200, ...more });
+    if (r) open = r.open;
+    return r;
+  };
+  assert.equal(key(VK.TAB, 'down', { alt: false }), null); // an ordinary Tab
+  assert.equal(key(VK.TAB, 'down', { ctrl: true }), null); // Windows' own
+  assert.equal(key(VK.ESC, 'down'), null);
+  assert.deepEqual(key(VK.TAB, 'down'), { swallow: true, say: 'next', open: true, mask: true });
+  assert.equal(key(VK.TAB, 'down', { now: now + 20 }).say, undefined); // repeated too fast
+  assert.equal(key(VK.TAB, 'up').swallow, true);
+  assert.equal(key(VK.TAB, 'down', { shift: true }).say, 'prev');
+  assert.equal(key(VK.DOWN, 'down').say, 'down');
+  assert.deepEqual(key(0x73, 'down'), { swallow: true, say: undefined, open: true }); // Alt+F4 is not for the program below
+  for (const vk of [0x10, 0xa2, 0x2c, 0xaf, 0xe8]) assert.equal(key(vk, 'down'), null); // Shift, Ctrl, Print Screen, volume, the mask
+  assert.equal(key(0x73, 'up'), null);
+  assert.deepEqual(key(0xa4, 'up'), { say: 'commit', open: false }); // Alt itself goes on to the app
+  assert.equal(key(0xa4, 'up'), null);
+  key(VK.TAB, 'down');
+  assert.deepEqual(key(VK.ESC, 'down'), { swallow: true, say: 'cancel', open: false });
+  assert.equal(key(0xa4, 'up'), null); // cancelled: nothing is chosen
+  key(VK.TAB, 'down');
+  assert.deepEqual(key(0x41, 'down', { alt: false }), { say: 'commit', open: false }); // Alt was let go unseen: typing goes on
+  key(VK.TAB, 'down');
+  assert.deepEqual(key(VK.ENTER, 'down'), { swallow: true, say: 'commit', open: false });
+});
+test('Alt+Tab: windows in the order they were used, minimized ones last', () => {
+  const { order } = require('../src/alttab');
+  const w = (hwnd, minimized = false) => ({ hwnd, minimized });
+  const list = [w(9), w(1), w(2), w(3), w(4, true), w(5)];
+  assert.deepEqual(order(list, [4, 3, 1, 2], 1).map((x) => x.hwnd), [1, 3, 2, 9, 5, 4]);
+  assert.deepEqual(order(list, [], 0).map((x) => x.hwnd), [9, 1, 2, 3, 5, 4]);
+});
+test('workspaces: always one empty at the end, emptied ones go once they are left', () => {
+  const { tidy } = require('../src/workspaces');
+  const plan = (ids, current, used) => tidy([...ids], current, new Set(used));
+  assert.deepEqual(plan('a', 'a', 'a'), { remove: [], add: true });     // the first window: a spare one is made
+  assert.deepEqual(plan('ab', 'a', 'a'), { remove: [], add: false });
+  assert.deepEqual(plan('ab', 'b', 'ab'), { remove: [], add: true });   // a window opened on the spare one
+  assert.deepEqual(plan('abc', 'c', 'a'), { remove: ['b'], add: false }); // left behind empty
+  assert.deepEqual(plan('abc', 'b', 'a'), { remove: ['c'], add: false }); // emptied, still on screen: it is the spare one
+  assert.deepEqual(plan('abc', 'a', 'bc'), { remove: [], add: true });  // empty, but on screen
+  assert.deepEqual(plan('a', 'a', ''), { remove: [], add: false });
+  assert.deepEqual(plan('ab', 'a', ''), { remove: ['b'], add: false });
+});

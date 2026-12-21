@@ -341,7 +341,6 @@ function renderDevices(list, box = $('#audio-list'), select = selectDevice) {
       b.className = 'item device';
       b.dataset.id = d.id;
       b.setAttribute('role', 'radio');
-      b.title = d.detail ? d.name + ' — ' + d.detail : d.name;
       b.innerHTML = '<span class="i"></span><span class="names"><div class="n"></div><div class="d"></div></span><span class="mark"></span>';
       b.querySelector('.i').innerHTML = ICONS[d.kind] || ICONS.speakers;
       b.querySelector('.n').textContent = d.name;
@@ -449,7 +448,6 @@ function addProgram(d) {
   holder.appendChild(letter);
   el.querySelector('.off').innerHTML = ICONS.volumeMute;
   el.querySelector('.n').textContent = d.name;
-  el.querySelector('.n').title = d.name;
   const s = el.querySelector('.slider');
   s.setAttribute('aria-label', tr('volumeOf', d.name));
   const p = { el, level: d.level, muted: d.muted, touched: 0, queued: false };
@@ -877,6 +875,7 @@ api.on('popover:shown', () => {
 
 // Closing: the card fades up and out; the main process hides the window right after.
 api.on('popover:hide', () => {
+  hideTip();
   const card = document.querySelector('.card:not([hidden])');
   if (!card) return;
   card.classList.add('leaving');

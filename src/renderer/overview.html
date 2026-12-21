@@ -13,8 +13,10 @@
     <label id="search"><span id="search-icon"></span><input id="search-input" data-t-placeholder="typeToSearch" placeholder="Type to search" spellcheck="false" autocomplete="off"></label>
   </div>
 
+  <div id="strip"></div>
+
   <div id="stage">
-    <div id="workspace"><div id="wallpaper"><video id="wallpaper-video" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback></video><canvas id="wallpaper-canvas"></canvas></div><div id="windows"></div><div id="empty-hint"></div></div>
+    <div id="workspace"><div id="wallpaper"><video id="wallpaper-video" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback></video><canvas id="wallpaper-canvas"></canvas></div><div class="ws-side prev" hidden><canvas class="paper"></canvas><div class="wins"></div></div><div class="ws-side next" hidden><canvas class="paper"></canvas><div class="wins"></div></div><div id="windows"></div><div id="empty-hint"></div></div>
     <div id="app-grid">
       <div id="pages-viewport"><div id="pages"></div></div>
       <div id="dots"></div>
@@ -33,6 +35,7 @@
 <script src="icons.js"></script>
 <script src="texts.js"></script>
 <script src="prefs.js"></script>
+<script src="live.js"></script>
 <script src="overview.js"></script>
 </body>
 </html>

@@ -573,6 +573,11 @@ const PAGE = {
       group(t('opening'), null,
         switchRow({ title: t('winKey'), sub: t('winKeySub'), key: 'winKey' }),
         switchRow({ title: t('hotCorner'), sub: t('hotCornerSub'), key: 'hotCorner' })),
+      group(t('workspacesHead'), null,
+        switchRow({ title: t('workspaces'), sub: t('workspacesSub'), key: 'workspaces' })),
+      group(t('previews'), null,
+        switchRow({ title: t('livePreviews'), sub: t('livePreviewsSub'), key: 'livePreviews' }),
+        switchRow({ title: t('altTab'), sub: t('altTabSub'), key: 'altTab' })),
       group(t('dock'), null,
         choiceRow('dockSize', [['small', t('small')], ['medium', t('medium')], ['large', t('large')]], { title: t('dockSize') }),
         switchRow({ title: t('dockZoom'), key: 'dockZoom' })),
@@ -851,7 +856,7 @@ function relocalize() {
 
 // ---------------------------------------------------------------- back to the default look
 const LOOKS = ['accent', 'barStyle', 'menuStyle', 'overviewStyle', 'animations', 'clockWeekday', 'clockDate', 'clockSeconds', 'clockPosition',
-  'showMouse', 'showHeadset', 'showMic', 'showNetwork', 'showVolume', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
+  'showMouse', 'showHeadset', 'showMic', 'showNetwork', 'showVolume', 'workspaces', 'livePreviews', 'altTab', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
 function confirmReset() {
   openDialog(h('div', { 'data-dialog': 'reset' },
     h('h2', {}, t('resetAsk')),

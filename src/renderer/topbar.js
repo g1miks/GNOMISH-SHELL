@@ -53,7 +53,11 @@ async function renderNet() {
   try { c = await api.getNetwork(); } catch { /* keep "none" */ }
   const key = navigator.onLine === false && c.kind !== 'ethernet' ? 'none' : c.kind;
   const title = key === 'none' ? tr('netNone') : key === 'ethernet' ? tr('netCable', c.name) : key === 'wifi' ? tr('netWifi', c.name) : c.name;
-  if (title !== netTitle) $('#net').title = netTitle = title;
+  if (title !== netTitle) {
+    $('#net').tipView = { icon: key === 'ethernet' ? ICONS.ethernet : key === 'none' ? ICONS.wifiOff : ICONS.wifi, kind: key === 'none' ? 'off' : '',
+      name: key === 'none' ? title : c.name || title, sub: key === 'ethernet' ? tr('tipCable') : key === 'wifi' ? tr('tipWifi') : '' };
+    $('#net').title = netTitle = title;
+  }
   if (key === netKey) return;
   netKey = key;
   $('#net').innerHTML = key === 'ethernet' ? ICONS.ethernet : key === 'none' ? ICONS.wifiOff : ICONS.wifi;
@@ -64,6 +68,7 @@ async function renderNet() {
 let barAway = false;
 api.on('bar:away', (away) => {
   barAway = away;
+  if (away) hideTip();
   if (!away) renderNet();
 });
 // Diagnostics: for a few seconds after another app comes forward (a game starting, when the shell
@@ -121,14 +126,16 @@ api.getVolume().then(renderVol).catch(() => {});
 function renderCharge(el, icon, what, d) {
   const show = !!d && !(d.off && icon === 'headphones') && shown(icon === 'mouse' ? 'showMouse' : 'showHeadset');
   el.hidden = !show;
-  if (!show) { el.classList.remove('open'); return; }
+  if (!show) return;
   if (!el.firstChild) {
-    el.innerHTML = ICONS[icon] + '<span class="model"><span></span></span><span class="n"></span><span class="bolt">' + ICONS.bolt + '</span>';
+    el.innerHTML = ICONS[icon] + '<span class="n"></span><span class="bolt">' + ICONS.bolt + '</span>';
   }
   el.querySelector('.n').textContent = d.level + '%';
-  el.querySelector('.model > span').textContent = d.name;
   el.classList.toggle('charging', d.charging && !d.off);
   el.classList.toggle('low', d.level <= ((window.PREFS && window.PREFS.lowCharge) || 15) && !d.charging);
+  const low = el.classList.contains('low'), charging = d.charging && !d.off;
+  el.tipView = { icon: ICONS[icon], name: d.name, level: d.level, kind: d.off ? 'off' : charging ? 'good' : low ? 'low' : '',
+    sub: tr(what) + (d.off ? ' · ' + tr('tipAsleep') : charging ? ' · ' + tr('tipCharging') : low ? ' · ' + tr('tipLow') : '') };
   el.title = tr('chargeTitle', tr(what), d.name, d.level, d.off ? 'off' : d.charging ? 'charging' : '');
 }
 let charges = { mouse: null, headset: null };
@@ -138,15 +145,6 @@ function renderCharges(st) {
   renderCharge($('#charge-headset'), 'headphones', 'headset', st.headset);
 }
 addEventListener('prefs', () => renderCharges(charges));
-// A click slides the model's name out; it goes back by itself, or with another click.
-const MODEL_SHOWN_MS = 5000;
-let modelTimer = null;
-function showModel(el) {
-  clearTimeout(modelTimer);
-  for (const x of document.querySelectorAll('.charge')) x.classList.toggle('open', x === el && !x.classList.contains('open'));
-  modelTimer = setTimeout(() => document.querySelectorAll('.charge').forEach((x) => x.classList.remove('open')), MODEL_SHOWN_MS);
-}
-for (const el of document.querySelectorAll('.charge')) el.addEventListener('click', () => showModel(el));
 // The microphone, while a program listens to it (main process: audio.js). A click mutes it and back.
 // While it is listened to, the capsule's fill jumps with the sound; full when that is not measured
 // (animations switched off, or a microphone that does not tell).
@@ -165,8 +163,10 @@ function renderMic(st) {
   if (el.hidden) return;
   if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.micLive; fillMic(); }
   el.classList.toggle('muted', st.muted);
-  el.title = tr('micTitle', st.muted, st.users.join(', '));
-  el.setAttribute('aria-label', el.title);
+  const words = tr('micTitle', st.muted, st.users.join(', '));
+  el.tipView = { icon: st.muted ? ICONS.micOff : ICONS.mic, kind: st.muted ? 'off' : 'live', name: tr('tipMic', st.muted), sub: st.users.join(', ') + ' · ' + tr('tipMicClick', st.muted) };
+  el.title = words;
+  el.setAttribute('aria-label', words);
 }
 $('#mic').addEventListener('click', async () => { const st = await api.setMicMuted(!mic.muted); if (st) renderMic(st); });
 api.on('mic:state', renderMic);
@@ -192,6 +192,29 @@ if (navigator.getBattery) {
 // ---- buttons
 const centerOf = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
 $('#activities').addEventListener('click', () => api.toggleOverview());
+// A dot per workspace, once there are any (desktops.js); without them the button stays as it is.
+const plainDots = $('#activities').innerHTML;
+function showDesks(d) {
+  const el = $('#activities');
+  if (!d) { if (el.querySelector('.ws')) el.innerHTML = plainDots; return; }
+  const first = !el.querySelector('.ws');
+  if (first) el.textContent = '';
+  while (el.children.length > d.n) el.lastChild.remove();
+  while (el.children.length < d.n) {
+    const dot = document.createElement('span');
+    dot.className = first ? 'ws' : 'ws new';
+    el.appendChild(dot);
+  }
+  [...el.children].forEach((dot, i) => dot.classList.toggle('on', i === d.at));
+}
+api.on('desks:state', showDesks);
+api.desks().then(showDesks).catch(() => {});
+let deskWheelAt = 0;
+$('#activities').addEventListener('wheel', (e) => {
+  if (Date.now() - deskWheelAt < 250 || Math.abs(e.deltaY) < 8) return;
+  deskWheelAt = Date.now();
+  api.stepDesk(e.deltaY > 0 ? 1 : -1);
+}, { passive: true });
 $('#clock').addEventListener('click', () => api.openPopover('calendar', centerOf($('#clock'))));
 $('#status').addEventListener('click', () => api.openPopover('quick', centerOf($('#status'))));
 

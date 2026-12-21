@@ -128,6 +128,11 @@ function processPath(hwnd) {
   }
 }
 
+// Hidden by the shell of Windows: on another virtual desktop (or a Store app put to sleep).
+function isAway(hwnd) {
+  const v = [0];
+  return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, v, 4) === 0 && v[0] === 2;
+}
 function isCloaked(hwnd) {
   const v = [0];
   return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, v, 4) === 0 && v[0] !== 0;
@@ -150,7 +155,7 @@ function appPath(hwnd) {
 }
 
 // The same filter Alt+Tab uses, roughly: visible, unowned, titled, not a tool window, not cloaked.
-function isTaskWindow(hwnd) {
+function isTaskWindow(hwnd, alsoAway = false) {
   if (!IsWindowVisible(hwnd)) return false;
   const ex = Number(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
   const style = Number(GetWindowLongPtrW(hwnd, GWL_STYLE));
@@ -158,16 +163,17 @@ function isTaskWindow(hwnd) {
   if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return false;
   if ((ex & WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW)) return false;
   if (GetWindow(hwnd, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false;
-  if (isCloaked(hwnd)) return false;
+  if (isCloaked(hwnd) && !(alsoAway && isAway(hwnd))) return false;
   return GetWindowTextLengthW(hwnd) > 0;
 }
 
-function listWindows(excludeHwnds = []) {
+// everywhere: those on other virtual desktops as well, marked `away`.
+function listWindows(excludeHwnds = [], everywhere = false) {
   const exclude = new Set(excludeHwnds.map(Number));
   const out = [];
   EnumWindows((hwnd) => {
     if (exclude.has(Number(hwnd))) return true;
-    if (!isTaskWindow(hwnd)) return true;
+    if (!isTaskWindow(hwnd, everywhere)) return true;
     const title = windowTitle(hwnd);
     if (!title) return true;
     const exe = appPath(hwnd);
@@ -176,7 +182,7 @@ function listWindows(excludeHwnds = []) {
     // Visible frame (without the invisible resize borders), physical pixels.
     const rect = {};
     const hasRect = DwmGetWindowRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, rect, koffi.sizeof(RECT)) === 0;
-    out.push({ hwnd: Number(hwnd), title, exe, minimized: IsIconic(hwnd), rect: hasRect ? rect : null });
+    out.push({ hwnd: Number(hwnd), title, exe, minimized: IsIconic(hwnd), rect: hasRect ? rect : null, ...(everywhere && { away: isAway(hwnd) }) });
     return true;
   }, 0);
   return out; // already in Z-order, topmost first
@@ -313,6 +319,10 @@ const VK_MASK = 0xe8; // unassigned; injected so the shell doesn't treat Win as 
 const KEYEVENTF_KEYUP = 2;
 let hook = 0;
 let hookCb = null;
+// Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open.
+const hookWants = new Int32Array(new SharedArrayBuffer(12));
+function setHookWants({ tap, altTab }) { Atomics.store(hookWants, 0, tap ? 1 : 0); Atomics.store(hookWants, 1, altTab ? 1 : 0); }
+function altTabClosed() { Atomics.store(hookWants, 2, 0); }
 function installSuperHook(onSuperTap) {
   if (hook) return true;
   const isTap = makeTap(VK_MASK);
@@ -322,7 +332,7 @@ function installSuperHook(onSuperTap) {
       const vk = k.vkCode;
       const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
       const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
-      if (isTap(vk, down, up, Date.now())) {
+      if (isTap(vk, down, up, Date.now()) && hookWants[0]) {
         keybd_event(VK_MASK, 0, 0, 0);
         keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
         setImmediate(onSuperTap);
@@ -342,14 +352,14 @@ function removeSuperHook() {
 }
 
 // The hook normally runs on a thread of its own (keyhook-worker.js); the one above, on the main
-// thread, is only the fallback if that thread cannot start.
+// thread, is only the fallback if that thread cannot start (Alt+Tab is Windows' own then).
 const { Worker } = require('worker_threads');
 const PostThreadMessageW = user32.func('bool __stdcall PostThreadMessageW(uint32 thread, uint32 msg, uintptr wParam, intptr lParam)');
 const WM_QUIT = 0x12;
 let hookWorker = null;
 let hookThreadId = 0;
 // -> Promise<'thread' | 'main' | null>: where the hook ended up.
-function startSuperHook(onSuperTap) {
+function startSuperHook(onSuperTap, onAltTab) {
   return new Promise((resolve) => {
     let settled = false;
     const fallback = (why) => {
@@ -360,11 +370,12 @@ function startSuperHook(onSuperTap) {
       resolve(installSuperHook(onSuperTap) ? 'main' : null);
     };
     try {
-      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'));
+      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'), { workerData: { flags: hookWants.buffer } });
     } catch (e) { fallback(e.message); return; }
     const worker = hookWorker;
     worker.on('message', (m) => {
       if (m === 'tap') { if (worker === hookWorker) onSuperTap(); return; }
+      if (m && m.alttab) { if (worker === hookWorker) onAltTab(m.alttab); return; }
       if (m && typeof m === 'object' && 'ready' in m) {
         // Answered after the main thread already took over (a start so busy that the answer came
         // late): this thread's hook must go, or every tap would be seen twice.
@@ -566,6 +577,7 @@ const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)')
 function cursorPos() { const p = {}; return GetCursorPos(p) ? p : null; }
 function setCursorPos(x, y) { return SetCursorPos(x, y); }
 // A mouse button held down: something is being dragged.
+function altHeld() { return GetAsyncKeyState(0x12) < 0; }
 function mouseHeld() { return [1, 2, 4].some((vk) => GetAsyncKeyState(vk) < 0); }
 const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr hwnd, _Out_ RECT *rc)');
 const GetAncestor = user32.func('intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)');
@@ -1077,6 +1089,7 @@ module.exports = {
   registerAppBar,
   removeAppBar,
   windowClass: (h) => className(h),
+  isAway,
   forgetAppBar,
   TASKBAR_CREATED_MSG,
   workAreaTop,
@@ -1086,6 +1099,9 @@ module.exports = {
   installSuperHook,
   removeSuperHook,
   startSuperHook,
+  setHookWants,
+  altTabClosed,
+  altHeld,
   stopSuperHook,
   explorerTray,
   showTaskbarWindow,

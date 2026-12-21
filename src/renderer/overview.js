@@ -7,7 +7,9 @@ const state = {
   open: false,
   mode: 'windows',          // windows | apps | search
   modeBeforeSearch: 'windows',
-  windows: [],              // [{hwnd,title,exe,minimized,icon}] topmost first
+  windows: [],              // [{hwnd,title,exe,minimized,icon}] topmost first; of the workspace on screen
+  all: [],                  // of every workspace (w.desk: which)
+  desks: null,              // { ids, current }; null: no workspaces
   thumbs: {},               // hwnd -> {url,w,h}
   catalog: [],
   favorites: [],
@@ -18,6 +20,7 @@ const state = {
   results: [],
 };
 let geom = null;
+const SIDE_GAP = 34; // between the workspace on screen and its neighbours
 const byId = new Map();
 const byExe = new Map();
 
@@ -89,7 +92,9 @@ function iconSlot(id, name, directUrl, px = GRID_ICON) {
 // ================================================================ geometry
 function geometry() {
   const W = innerWidth, H = innerHeight;
-  const stageTop = BAR_H + 14 + 36 + 22;
+  const underSearch = BAR_H + 14 + 36 + 22;
+  const strip = state.desks ? { y: underSearch - 6, h: Math.round(H * 0.088) } : null; // the workspaces
+  const stageTop = strip ? strip.y + strip.h + 20 : underSearch;
   const stageH = H - stageTop - (14 + dockSize() + 30 + 22); // the dock: an icon and 15 px on each side of it
   const aspect = W / H;
   let wh = stageH, ww = wh * aspect;
@@ -97,8 +102,8 @@ function geometry() {
   const big = { x: (W - ww) / 2, y: 0, w: ww, h: wh };
   const smallH = Math.max(70, Math.round(stageH * 0.15));
   const s = smallH / wh;
-  const small = { x: (W - ww * s) / 2, y: 0, w: ww * s, h: smallH, s };
-  return { W, H, stageTop, stageH, big, small };
+  const small = { x: (W - ww * s) / 2, y: underSearch - stageTop, w: ww * s, h: smallH, s }; // where the strip was
+  return { W, H, stageTop, stageH, strip, big, small };
 }
 
 function applyGeometry() {
@@ -109,8 +114,12 @@ function applyGeometry() {
   const ws = $('#workspace');
   Object.assign(ws.style, { left: geom.big.x + 'px', top: '0px', width: geom.big.w + 'px', height: geom.big.h + 'px' });
   const grid = $('#app-grid');
-  grid.style.top = geom.small.h + 26 + 'px';
-  grid.style.height = geom.stageH - geom.small.h - 26 + 'px';
+  const gridTop = geom.small.y + geom.small.h + 26;
+  grid.style.top = gridTop + 'px';
+  grid.style.height = geom.stageH - gridTop + 'px';
+  body.classList.toggle('desks', !!geom.strip);
+  ws.style.setProperty('--ws-gap', SIDE_GAP + 'px');
+  if (geom.strip) Object.assign($('#strip').style, { top: geom.strip.y + 'px', height: geom.strip.h + 'px' });
   if (typeof layoutStill === 'function') layoutStill();
 }
 
@@ -121,7 +130,7 @@ function setWorkspaceTransform(kind) {
     const k = geom.W / big.w;
     ws.style.transform = `translate(${-big.x}px, ${-geom.stageTop}px) scale(${k})`;
   } else if (kind === 'small') {
-    ws.style.transform = `translate(${small.x - big.x}px, 0px) scale(${small.s})`;
+    ws.style.transform = `translate(${small.x - big.x}px, ${small.y}px) scale(${small.s})`;
   } else {
     ws.style.transform = 'none';
   }
@@ -129,6 +138,7 @@ function setWorkspaceTransform(kind) {
 
 // ================================================================ modes
 function setMode(mode) {
+  if (sliding && mode !== 'windows') sliding.land();
   if (mode !== 'windows' && drag) endDrag();
   if (mode === 'search' && state.mode !== 'search') state.modeBeforeSearch = state.mode;
   if (state.open && mode !== state.mode && typeof sampleFrames === 'function') sampleFrames(`mode ${state.mode}->${mode}`, 900);
@@ -146,6 +156,7 @@ function setMode(mode) {
   }
   state.selected = mode === 'search' ? 0 : -1;
   renderSelection();
+  if (mode === 'windows' && body.classList.contains('settled')) settleSoon(); // opened with the app grid: the previews come alive now
 }
 
 // ================================================================ windows
@@ -242,10 +253,11 @@ function updateWin(el, w) {
         // Fades in only when it replaces a placeholder after the overview is already open; the
         // placeholder stays under it until then (no see-through moment).
         if (el.dataset.shown) img.classList.add('fresh');
-        for (const c of [...frame.children]) if (c !== img) c.classList.add('under');
+        const others = () => [...frame.children].filter((c) => c !== img && !c.classList.contains('live'));
+        for (const c of others()) c.classList.add('under');
         frame.appendChild(img);
-        if (img.classList.contains('fresh')) setTimeout(() => { for (const c of [...frame.children]) if (c !== img) c.remove(); }, 260);
-        else for (const c of [...frame.children]) if (c !== img) c.remove();
+        if (img.classList.contains('fresh')) setTimeout(() => { for (const c of others()) c.remove(); }, 260);
+        else for (const c of others()) c.remove();
       };
       // Decoded off the page's thread first: a big picture decoded while drawing stalls the flight.
       if (el.dataset.shown) img.decode().catch(() => {}).then(put); else put();
@@ -313,18 +325,18 @@ function closeFlight(target) {
 // Each preview's resting width in device pixels, so the main process can scale the window picture
 // to exactly that once, with a good filter, instead of the browser shrinking a bigger one.
 let lastSlots = '';
-function reportSlots(pos) {
+const slotsOf = {}; // the workspace on screen, and its neighbours: Map(hwnd -> { x, y, w, h })
+function reportSlots() {
   const slots = {};
-  for (const [hwnd, p] of pos) slots[hwnd] = Math.round(p.w * DPR);
+  for (const pos of Object.values(slotsOf)) for (const [hwnd, p] of pos) slots[hwnd] = Math.round(p.w * DPR);
   const key = JSON.stringify(slots);
   if (key === lastSlots) return;
   lastSlots = key;
   api.thumbSlots(slots);
 }
 
-function renderWindows(where =body.classList.contains('closing') || body.classList.contains('pre-open') ? 'real' : 'layout') {
-  const cont = $('#windows');
-  const list = orderedWindows();
+// The previews of a workspace in their places. -> where each lies: Map(hwnd -> { x, y, w, h })
+function renderInto(cont, list, where) {
   const pos = layoutWindows(list.map((w) => ({ hwnd: w.hwnd, aspect: aspectOf(w) })), geom.big.w, geom.big.h);
   const k = geom.W / geom.big.w;
   const keep = new Set();
@@ -341,7 +353,13 @@ function renderWindows(where =body.classList.contains('closing') || body.classLi
     if (el !== drag?.el || !drag.active) placeWin(el, where);
   }
   for (const el of [...cont.children]) if (!keep.has(el.dataset.hwnd)) el.remove();
-  reportSlots(pos);
+  return pos;
+}
+
+function renderWindows(where = body.classList.contains('closing') || body.classList.contains('pre-open') ? 'real' : 'layout') {
+  const cont = $('#windows');
+  slotsOf.windows = renderInto(cont, orderedWindows(), where);
+  reportSlots();
   if (!body.classList.contains('closing')) {
     for (const el of cont.children) el.classList.remove('fade-out');
     applyStacking();
@@ -351,16 +369,268 @@ function renderWindows(where =body.classList.contains('closing') || body.classLi
 async function closeWin(hwnd) {
   const el = document.querySelector(`.win[data-hwnd="${hwnd}"]`);
   if (el) el.classList.add('closing-win');
-  state.windows = await api.closeWindow(hwnd);
-  renderWindows();
-  renderDash();
+  arrived(await api.closeWindow(hwnd));
 }
 
 async function endTask(wins, name) {
   for (const w of wins) winEl(w.hwnd)?.classList.add('closing-win');
-  state.windows = await api.endTask(wins.map((w) => w.hwnd), name);
+  arrived(await api.endTask(wins.map((w) => w.hwnd), name));
+}
+
+// ================================================================ workspaces
+// Windows' virtual desktops (desktops.js in the main process). The card shows the one on screen; its
+// neighbours lie to the left and right of it (.ws-side), and all of them as small pictures of the desktop
+// in the strip. Going to another one slides the whole row, and the previews that slid in become the card's own.
+const windowsOf = (id) => state.all.filter((w) => w.desk === id);
+const sides = { [-1]: $('.ws-side.prev'), 1: $('.ws-side.next') };
+function take({ windows, desks }) {
+  state.all = windows;
+  state.desks = desks;
+  state.windows = desks ? windowsOf(desks.current) : windows;
+}
+const onDesk = (id) => ({ windows: state.all, desks: { ids: state.desks.ids, current: id } });
+// News from the main process: the windows and the workspaces as they are now.
+function arrived(d) {
+  if (!d) return;
+  if (sliding) { sliding.news = d; return; }
+  const before = state.desks && state.desks.current;
+  if (state.open && before && d.desks && d.desks.current !== before && d.desks.ids.includes(before)) {
+    take({ windows: d.windows, desks: { ids: d.desks.ids, current: before } });
+    renderDesks();
+    slideTo(d.desks.current, false); // switched by Windows' own keys
+    return;
+  }
+  const other = !d.desks !== !state.desks;
+  take(d);
+  if (other) {
+    applyGeometry();
+    if (state.open && !body.classList.contains('pre-open')) setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
+    renderGrid();
+  }
   renderWindows();
+  renderDesks();
   renderDash();
+}
+
+// The wallpaper as the card has it, on another canvas.
+function paintPaper(el, width) {
+  el.style.backgroundImage = $('#wallpaper').style.backgroundImage;
+  if (!wpCanvas.classList.contains('ready')) { if (el.width > 1) el.width = 1; return; }
+  const w = Math.min(wpCanvas.width, Math.round(width)), h = Math.round(w * wpCanvas.height / wpCanvas.width);
+  if (el.width !== w || el.height !== h) { el.width = w; el.height = h; }
+  el.getContext('2d').drawImage(wpCanvas, 0, 0, w, h);
+}
+function paintDesks() {
+  if (!state.desks) return;
+  for (const side of Object.values(sides)) if (!side.hidden) paintPaper(side.querySelector('.paper'), geom.big.w * DPR);
+  for (const el of $('#strip').children) paintPaper(el.querySelector('.paper'), thumbPaperWidth());
+}
+// Not smaller than this: Chromium keeps tiny canvases outside the GPU, and every frame would be read back for them.
+const thumbPaperWidth = () => Math.max(384, geom.strip.h * geom.W / geom.H * DPR);
+// An animated wallpaper goes on at the same moment on every workspace: each new frame on the card's canvas
+// is passed on to the neighbours and to the strip. Of a neighbour at rest only the part that looks in.
+function shareFrame() {
+  if (!state.desks || !state.open || state.mode === 'search') return;
+  if (!sliding && !body.classList.contains('settled')) return; // the flight has the GPU to itself
+  const W = wpCanvas.width, H = wpCanvas.height;
+  const seen = Math.min(1, ((geom.W - geom.big.w) / 2 - SIDE_GAP + 8) / geom.big.w);
+  for (const [dir, side] of Object.entries(sides)) {
+    const el = side.querySelector('.paper');
+    if (side.hidden || el.width < 2) continue;
+    const part = sliding || state.mode !== 'windows' ? 1 : seen;
+    if (part <= 0) continue;
+    const from = dir < 0 ? 1 - part : 0;
+    el.getContext('2d').drawImage(wpCanvas, from * W, 0, part * W, H, from * el.width, 0, part * el.width, el.height);
+  }
+  if (state.mode !== 'windows') return; // the strip is hidden
+  let first = null;
+  for (const { firstChild: el } of $('#strip').children) {
+    if (el.width < 2) continue;
+    el.getContext('2d').drawImage(first || wpCanvas, 0, 0, el.width, el.height);
+    first = first || el;
+  }
+}
+function fillSide(dir, id) {
+  const side = sides[dir];
+  side.hidden = !id;
+  side.dataset.desk = id || '';
+  slotsOf[dir] = renderInto(side.querySelector('.wins'), id ? orderedWindows(windowsOf(id)) : [], 'layout');
+}
+function renderDesks() {
+  const d = state.desks;
+  const at = d ? d.ids.indexOf(d.current) : -1;
+  if (!sliding) for (const dir of [-1, 1]) fillSide(dir, d && d.ids[at + dir]);
+  if (d) reportSlots();
+  renderStrip();
+}
+function renderStrip() {
+  const strip = $('#strip');
+  const ids = state.desks ? state.desks.ids : [];
+  const there = new Map([...strip.children].filter((el) => !el.classList.contains('gone')).map((el) => [el.dataset.desk, el]));
+  const known = there.size > 0;
+  const w = geom.strip ? geom.strip.h * geom.W / geom.H : 0;
+  ids.forEach((id, i) => {
+    let el = there.get(id);
+    if (!el) {
+      el = document.createElement('button');
+      el.className = known ? 'ws-thumb appear' : 'ws-thumb';
+      el.dataset.desk = id;
+      el.innerHTML = '<canvas class="paper"></canvas><span class="minis"></span>';
+      el.addEventListener('mousedown', (e) => e.preventDefault()); // the search keeps the focus
+      el.addEventListener('click', () => { if (id === state.desks.current) api.hideOverview(); else slideTo(id); });
+      strip.appendChild(el); // a new one is always the last
+      if (known) paintPaper(el.querySelector('.paper'), thumbPaperWidth());
+    }
+    there.delete(id);
+    el.style.width = w + 'px';
+    el.classList.toggle('on', id === (sliding ? sliding.to : state.desks.current));
+    el.setAttribute('aria-label', tr('workspace', i + 1));
+    renderMinis(el.querySelector('.minis'), windowsOf(id));
+  });
+  // They can be put in another order in Windows' Task View.
+  const now = [...strip.children].filter((el) => ids.includes(el.dataset.desk) && !el.classList.contains('gone'));
+  if (now.some((el, i) => el.dataset.desk !== ids[i])) now.sort((a, b) => ids.indexOf(a.dataset.desk) - ids.indexOf(b.dataset.desk)).forEach((el) => strip.appendChild(el));
+  for (const el of there.values()) {
+    el.classList.add('gone');
+    el.style.marginRight = -(w + 12) + 'px'; // the others close the gap
+    setTimeout(() => el.remove(), 230);
+  }
+}
+// The windows where they really are, topmost last.
+function renderMinis(cont, list) {
+  const shown = list.filter((w) => !w.minimized && w.at).reverse();
+  shown.forEach((w, i) => {
+    let el = [...cont.children].find((c) => c.dataset.hwnd === String(w.hwnd));
+    if (!el) { el = document.createElement('span'); el.className = 'mini'; el.dataset.hwnd = w.hwnd; el.appendChild(new Image()); }
+    if (cont.children[i] !== el) cont.insertBefore(el, cont.children[i] || null);
+    const pct = (v) => v * 100 + '%';
+    Object.assign(el.style, { left: pct(w.at.x), top: pct(w.at.y), width: pct(w.at.w), height: pct(w.at.h) });
+    const t = state.thumbs[w.hwnd];
+    const img = el.firstChild;
+    img.className = t ? '' : 'ico';
+    const src = t ? t.url : w.icon || '';
+    if (img.getAttribute('src') !== src) img.src = src;
+  });
+  while (cont.children.length > shown.length) cont.lastChild.remove();
+}
+
+const SLIDE_MS = 345; // --open-ms, plus a frame
+let sliding = null; // { to, next, news, land }
+async function slideTo(id, ask = true) {
+  const d = state.desks;
+  if (!d || !state.open || !d.ids.includes(id) || body.classList.contains('closing') || body.classList.contains('pre-open')) return;
+  if (sliding) { sliding.next = id; return; }
+  if (id === d.current) return;
+  endDrag();
+  closeMenu();
+  hideTooltip();
+  const dir = d.ids.indexOf(id) > d.ids.indexOf(d.current) ? 1 : -1;
+  fillSide(dir, id);
+  paintPaper(sides[dir].querySelector('.paper'), geom.big.w * DPR);
+  unsettle();
+  freezeMoving();
+  sampleFrames('workspace', SLIDE_MS);
+  let landed;
+  const landing = new Promise((r) => { landed = r; });
+  const s = sliding = {
+    to: id, next: null, news: null,
+    land() {
+      if (sliding !== s) return;
+      sliding = null;
+      stopMoving();
+      const mine = $('#windows'), theirs = sides[dir].querySelector('.wins');
+      const out = [...mine.children];
+      body.classList.add('no-anim');
+      mine.replaceChildren(...theirs.children);
+      sides[-dir].querySelector('.wins').replaceChildren(...out);
+      take(onDesk(id));
+      setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
+      renderWindows();
+      renderDesks();
+      paintDesks();
+      void body.offsetWidth;
+      body.classList.remove('no-anim');
+      settleSoon();
+      landed();
+    },
+  };
+  renderStrip();
+  $('#workspace').style.transform = `translate(${-dir * (geom.big.w + SIDE_GAP)}px, 0px)`;
+  setTimeout(s.land, SLIDE_MS);
+  const answer = ask ? await api.goDesk(id).catch(() => null) : null;
+  await landing;
+  const news = answer || s.news;
+  if (news && state.open && !sliding) arrived(news);
+  if (s.next && s.next !== id) slideTo(s.next);
+}
+function stepDesk(dir) {
+  const d = state.desks;
+  if (!d) return;
+  const from = sliding ? sliding.next || sliding.to : d.current;
+  const to = d.ids[d.ids.indexOf(from) + dir];
+  if (to) slideTo(to);
+}
+api.on('overview:desks', (d) => { if (state.open) arrived(d); });
+api.on('overview:step', (dir) => { if (state.mode === 'windows') stepDesk(dir); });
+for (const side of Object.values(sides)) side.addEventListener('click', () => { if (state.mode === 'windows') slideTo(side.dataset.desk); });
+
+// The workspace under the pointer, to drop a window on.
+function deskAt(x, y) {
+  if (!state.desks) return null;
+  for (const el of [...$('#strip').children, ...Object.values(sides)]) {
+    if (el.hidden || el.classList.contains('gone')) continue;
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el.dataset.desk;
+  }
+  return null;
+}
+function markDrop(id) {
+  for (const el of document.querySelectorAll('.ws-thumb, .ws-side')) el.classList.toggle('drop', !!id && el.dataset.desk === id && id !== state.desks.current);
+}
+
+// ================================================================ moving previews
+// Once the previews have landed they come alive (live.js): a video in a window plays on in its preview. The
+// still pictures are what flies.
+let live = null;
+let liveTurn = 0; // a start that is overtaken (closed, opened again) gives up
+let liveComing = false;
+let liveEnd = null;
+async function startMoving() {
+  if (live || liveComing || !state.open || state.mode !== 'windows' || !window.PREFS || window.PREFS.livePreviews === false) return;
+  const turn = ++liveTurn;
+  const current = () => turn === liveTurn && state.open;
+  liveComing = true;
+  try {
+    const widths = {};
+    for (const w of state.windows) if (!w.minimized && winEl(w.hwnd)?._layout) widths[w.hwnd] = Math.round(winEl(w.hwnd)._layout.w * DPR);
+    const all = await api.livePreviews(widths);
+    if (!all || !current()) return;
+    const got = await showLive(all, (hwnd) => {
+      const el = winEl(hwnd);
+      return el && el._layout && { frame: el.querySelector('.frame'), w: el._layout.w, h: el._layout.h };
+    }, current);
+    if (current()) live = got; else if (got) got.stop();
+  } catch (e) {
+    console.log('live previews: ' + e.message);
+  } finally {
+    if (turn === liveTurn) liveComing = false;
+  }
+}
+function stopMoving() {
+  liveTurn++;
+  liveComing = false;
+  if (live) live.stop();
+  live = null;
+}
+// Closing: the last picture stays for the flight back, then the capture ends.
+function freezeMoving() {
+  if (live) live.freeze();
+  clearTimeout(liveEnd);
+  liveEnd = setTimeout(stopMoving, 400);
+}
+function resumeMoving(resume) {
+  clearTimeout(liveEnd);
+  if (resume && live) live.resume(); else stopMoving();
 }
 
 // ================================================================ dragging previews
@@ -369,15 +639,16 @@ async function endTask(wins, name) {
 // on release it settles into its new slot. The order made this way is kept between openings; new
 // windows come first, as the topmost ones did.
 var winOrder = (() => { try { return JSON.parse(localStorage.getItem('winOrder') || '[]'); } catch { return []; } })();
-function orderedWindows() {
-  if (!winOrder || !winOrder.length) return state.windows;
+function orderedWindows(list = state.windows) {
+  if (!winOrder || !winOrder.length) return list;
   const idx = new Map(winOrder.map((h, i) => [h, i]));
-  const fresh = state.windows.filter((w) => !idx.has(w.hwnd));
-  const known = state.windows.filter((w) => idx.has(w.hwnd)).sort((a, b) => idx.get(a.hwnd) - idx.get(b.hwnd));
+  const fresh = list.filter((w) => !idx.has(w.hwnd));
+  const known = list.filter((w) => idx.has(w.hwnd)).sort((a, b) => idx.get(a.hwnd) - idx.get(b.hwnd));
   return fresh.concat(known);
 }
 function saveOrder(list) {
-  winOrder = list.map((w) => w.hwnd);
+  const own = new Set(list.map((w) => w.hwnd));
+  winOrder = [...own, ...(winOrder || []).filter((h) => !own.has(h))].slice(0, 120); // the other workspaces keep theirs
   try { localStorage.setItem('winOrder', JSON.stringify(winOrder)); } catch { /* full or disabled */ }
 }
 
@@ -391,7 +662,7 @@ function wsPoint(x, y) {
   return { x: (x - r.left) / s, y: (y - r.top) / s };
 }
 function onWinPointerDown(e, el) {
-  if (e.button !== 0 || e.target.closest('.close') || state.mode !== 'windows' || !state.open
+  if (e.button !== 0 || e.target.closest('.close') || state.mode !== 'windows' || !state.open || sliding
     || body.classList.contains('closing') || body.classList.contains('pre-open')) return;
   drag = { el, hwnd: Number(el.dataset.hwnd), id: e.pointerId, sx: e.clientX, sy: e.clientY, active: false, cool: 0 };
 }
@@ -415,12 +686,15 @@ function moveDrag(x, y) {
   const { el } = drag;
   const p = el._layout;
   const pt = wsPoint(x, y);
-  const s = Math.max(0.55, Math.min(0.85, 420 / p.w));
+  const target = deskAt(x, y);
+  if (target !== drag.target) { drag.target = target; markDrop(target); }
+  const overStrip = target && y < geom.stageTop;
+  const s = overStrip ? Math.min(0.5, geom.strip.h * 0.8 / p.h) : Math.max(0.55, Math.min(0.85, 420 / p.w));
   el.style.transform = `translate(${pt.x - drag.fx * p.w * s}px, ${pt.y - drag.fy * p.h * s}px) scale(${s})`;
   // Over another preview (its middle, so neighbours do not flip back and forth at the edges): take
   // its place. The others then glide to their new slots.
   const now = performance.now();
-  if (now < drag.cool) return;
+  if (now < drag.cool || target) return;
   const list = orderedWindows();
   const over = list.find((w) => {
     if (w.hwnd === drag.hwnd) return false;
@@ -443,9 +717,16 @@ function endDrag(cancelled = false) {
   if (!d || !d.active) return;
   d.el.classList.remove('dragging');
   body.classList.remove('dragging-win');
+  if (d.target) markDrop(null);
   try { d.el.releasePointerCapture(d.id); } catch { /* released already */ }
   if (cancelled) return;
   suppressClickUntil = performance.now() + 120; // the click that ends a drag does not open the window
+  if (d.target && d.target !== state.desks.current) {
+    d.el.classList.add('closing-win');
+    api.moveToDesk(d.hwnd, d.target).then(arrived, () => arrived(onDesk(state.desks.current)));
+    settleSoon();
+    return;
+  }
   placeWin(d.el, 'layout');
   // Stays above its neighbours while it settles, then stacks like the real windows again.
   setTimeout(() => { if (!drag && state.open && !body.classList.contains('closing')) applyStacking(); }, 380);
@@ -488,7 +769,7 @@ function matcherFor(app) {
 }
 function winsForApp(app) {
   const fn = app && matcherFor(app);
-  return fn ? state.windows.filter((w) => w.exe && fn(w.exe.toLowerCase())) : [];
+  return fn ? state.all.filter((w) => w.exe && fn(w.exe.toLowerCase())) : [];
 }
 function appForExe(exeLower) {
   if (byExe.has(exeLower)) return byExe.get(exeLower);
@@ -513,7 +794,7 @@ function dashEntries() {
     entries.push({ app: a, name: a.name, wins, fav: true });
   }
   const rest = new Map();
-  for (const w of state.windows) {
+  for (const w of state.all) {
     if (used.has(w.hwnd) || !w.exe) continue;
     const exe = w.exe.toLowerCase();
     const a = appForExe(exe);
@@ -745,10 +1026,10 @@ function animateGridPage() {
 
 let wheelLock = 0;
 addEventListener('wheel', (e) => {
-  if (state.mode !== 'apps' || Date.now() < wheelLock) return;
+  if (state.mode === 'search' || !state.open || Date.now() < wheelLock) return;
   const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
   if (Math.abs(d) < 8) return;
-  goPage(state.page + (d > 0 ? 1 : -1));
+  if (state.mode === 'windows') { if (!drag) stepDesk(d > 0 ? 1 : -1); } else goPage(state.page + (d > 0 ? 1 : -1));
   wheelLock = Date.now() + 420;
 }, { passive: true });
 
@@ -837,6 +1118,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     return moveSelection(...arrows[e.key]);
   }
+  if ((e.key === 'PageDown' || e.key === 'PageUp') && state.mode === 'windows') { e.preventDefault(); return stepDesk(e.key === 'PageDown' ? 1 : -1); }
   if (e.key === 'PageDown' && state.mode === 'apps') return goPage(state.page + 1);
   if (e.key === 'PageUp' && state.mode === 'apps') return goPage(state.page - 1);
   if (document.activeElement !== input && (e.key.length === 1 || e.key === 'Backspace') && !e.ctrlKey && !e.altKey) input.focus();
@@ -914,7 +1196,7 @@ addEventListener('mousedown', (e) => { if (!$('#ctxmenu').hidden && !e.target.cl
 
 // ================================================================ clicks on empty space
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.win, .app, #dash, #search, #ctxmenu, #dots, button')) return;
+  if (e.target.closest('.win, .app, .ws-side, .ws-thumb, #dash, #search, #ctxmenu, #dots, button')) return;
   if (state.mode === 'search') { $('#search-input').value = ''; runSearch(''); return; }
   if (state.mode === 'apps') { setMode('windows'); return; }
   api.hideOverview();
@@ -1105,6 +1387,7 @@ function layoutStill() {
 let wpFrameHandle = 0;
 function wpFrame() {
   drawWallpaperFrame();
+  shareFrame();
   if (wpLive && liveSeed && !state.open && canvasHasPicture) { wpFrameHandle = 0; stopLive(); return; }
   wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
 }
@@ -1215,7 +1498,17 @@ async function prepareWallpaper() {
 prepareWallpaper();
 api.on('wallpaper:changed', prepareWallpaper);
 
-api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) => {
+// The window in front, as it is on the screen: it comes after the rest (it takes the longest).
+let frontCame = null, onFront = null;
+api.on('overview:front', (f) => { frontCame = f; if (onFront) onFront(); });
+async function frontPicture(token) {
+  if (!frontCame || frontCame.token !== token) await upTo(new Promise((r) => { onFront = () => { if (frontCame.token === token) r(); }; }), 200);
+  onFront = null;
+  const f = frontCame;
+  frontCame = null;
+  return f && f.token === token && f.picture ? f : null;
+}
+api.on('overview:open', async ({ windows, desks, mode, thumbs, front, token, resume, place }) => {
   state.open = true;
   if (place) {
     monitorAt = { x: place.monitorX, y: place.monitorY };
@@ -1227,7 +1520,9 @@ api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) 
   wake();
   unsettle();
   dockReset();
-  state.windows = windows;
+  resumeMoving(resume && body.classList.contains('closing'));
+  const relaid = !desks !== !state.desks;
+  take({ windows, desks });
   state.thumbs = thumbs || {};
   flightThumbs = null;
   closeMenu();
@@ -1241,11 +1536,13 @@ api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) 
   input.value = '';
   prevResultIds = [];
   applyGeometry();
+  if (relaid) renderGrid();
   if (resume && body.classList.contains('closing')) {
     // Reopened while still closing: turn around from wherever the animation is, no jump.
     body.classList.remove('closing');
     setMode(mode === 'apps' ? 'apps' : 'windows');
     renderWindows('layout');
+    renderDesks();
     renderDash();
     pendingStart = null;
     settleSoon();
@@ -1258,10 +1555,23 @@ api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) 
   setMode(mode === 'apps' ? 'apps' : 'windows');
   setWorkspaceTransform('full');
   renderWindows();
+  renderDesks();
+  paintDesks();
   renderDash();
   void body.offsetWidth;
   body.classList.remove('no-anim');
   pendingStart = startOpening;
+  if (front) {
+    const f = await frontPicture(token);
+    if (!state.open || pendingStart !== startOpening) return;
+    if (f) {
+      state.thumbs[f.hwnd] = f.picture;
+      // Straight into its place, to be waited for below (updateWin would swap it in some time later).
+      const frame = winEl(f.hwnd)?.querySelector('.frame'), img = frame?.querySelector('img.thumb');
+      if (img) { frame.dataset.src = f.picture.url; img.src = f.picture.url; }
+      renderWindows();
+    }
+  }
   // The pictures are decoded before the window is shown: decoded while the first frames are drawn,
   // they held the flight still for a few frames and then it jumped.
   const imgs = [...document.querySelectorAll('#windows img.thumb')];
@@ -1280,6 +1590,8 @@ function settleSoon() {
     if (!state.open || body.classList.contains('closing')) return;
     body.classList.add('settled');
     applyFlightThumbs();
+    paintDesks(); // the wallpaper may have moved on, or only now have its first frame
+    startMoving();
   }, 460);
 }
 
@@ -1339,19 +1651,33 @@ function applyFlightThumbs() {
   Object.assign(state.thumbs, flightThumbs);
   flightThumbs = null;
   renderWindows();
+  renderDesks();
 }
 api.on('overview:thumbs', (thumbs) => {
   if (state.open && !body.classList.contains('settled')) { flightThumbs = Object.assign(flightThumbs || {}, thumbs); return; }
   Object.assign(state.thumbs, thumbs);
   renderWindows();
+  renderDesks();
 });
 
 api.on('overview:mode', (mode) => setMode(mode));
 
 api.on('overview:close', ({ target, instant } = {}) => {
+  if (sliding) sliding.land();
+  // The chosen window is on another workspace, which is on screen already: its windows are what flies.
+  const chosen = target && !instant && state.desks && state.all.find((w) => w.hwnd === target);
+  if (chosen && chosen.desk !== state.desks.current) {
+    take(onDesk(chosen.desk));
+    body.classList.add('no-anim');
+    renderWindows('layout');
+    renderDesks();
+    void body.offsetWidth;
+    body.classList.remove('no-anim');
+  }
   state.open = false;
   pendingStart = null;
   endDrag(true);
+  freezeMoving();
   unsettle(); // layers are promoted again before the flight back
   dockReset();
   closeMenu();
@@ -1393,6 +1719,7 @@ addEventListener('prefs', () => {
   applyGeometry();
   setWorkspaceTransform(state.open ? (state.mode === 'apps' ? 'small' : 'normal') : 'full');
   renderWindows();
+  renderDesks();
   renderGrid();
   renderDash();
   if (sizeWallpaperCanvas()) drawWallpaperFrame();
@@ -1402,6 +1729,7 @@ addEventListener('resize', () => {
   applyGeometry();
   if (!body.classList.contains('closing')) setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
   renderWindows();
+  renderDesks();
   renderGrid();
   renderDash();
   if (sizeWallpaperCanvas()) drawWallpaperFrame();

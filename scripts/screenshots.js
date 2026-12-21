@@ -69,12 +69,17 @@ function codeBody() {
 }
 const browserBody = () => box(200, 62, 700, 34, '#dedee2', 17) + line(440, 85, 'example.org', 15, '#5e5c64') + `<image href="${svgUrl(WALL.replace('viewBox="0 0 1920 1080"', 'viewBox="0 330 1920 576"').replace('height="1080"', 'height="576"'))}" x="0" y="112" width="1100" height="330" preserveAspectRatio="xMidYMid slice"/>` + line(70, 250, 'Mountains at dawn', 46, '#fff', 700) + line(70, 292, 'A route for the weekend', 22, '#fff') + [0, 1, 2].map((k) => box(70 + k * 330, 474, 300, 150, ['#dbe8fb', '#f5e3f7', '#fdebd9'][k], 12) + box(92 + k * 330, 500, 150, 14, '#5e5c64', 7, 0.7) + box(92 + k * 330, 530, 240, 10, '#9a9996', 5, 0.7) + box(92 + k * 330, 552, 200, 10, '#9a9996', 5, 0.7)).join('');
 const notesBody = () => box(0, 46, 190, 560, '#2b2b30', 0) + [0, 1, 2, 3].map((k) => box(12, 62 + k * 66, 166, 56, k ? '#2b2b30' : '#45454b', 8) + box(26, 78 + k * 66, 100, 9, '#deddda', 4, 0.8) + box(26, 96 + k * 66, 130, 7, '#9a9996', 3, 0.6)).join('') + line(230, 104, 'Shopping list', 26, '#fff', 700) + ['Coffee', 'Bread', 'Apples', 'Cheese', 'Tea'].map((n, k) => `<rect x="230" y="${132 + k * 42}" width="20" height="20" rx="5" fill="none" stroke="#9a9996" stroke-width="2"/>` + line(266, 148 + k * 42, n, 18, '#deddda')).join('');
+const musicBody = () => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => box(40 + (k % 4) * 215, 80 + Math.floor(k / 4) * 230, 185, 150, ['#c01c28', '#613583', '#1c71d8', '#26a269', '#e66100', '#865e3c', '#1b7f93', '#e5a50a'][k], 12) + box(40 + (k % 4) * 215, 244 + Math.floor(k / 4) * 230, 120, 10, '#deddda', 5, 0.8) + box(40 + (k % 4) * 215, 262 + Math.floor(k / 4) * 230, 80, 8, '#9a9996', 4, 0.6)).join('');
+const mailBody = () => box(0, 46, 260, 660, '#ebebeb', 0) + [0, 1, 2, 3, 4, 5].map((k) => box(12, 62 + k * 84, 236, 72, k ? '#f6f6f6' : '#cfe0f7', 8) + box(28, 80 + k * 84, 110, 10, '#2e2e33', 5, 0.7) + box(28, 100 + k * 84, 190, 8, '#77767b', 4, 0.6)).join('') + box(300, 84, 260, 18, '#2e2e33', 9, 0.8) + [0, 1, 2, 3, 4, 5, 6].map((k) => box(300, 134 + k * 30, 420 - ((k * 61) % 150), 10, '#77767b', 5, 0.5)).join('');
+const DESKS = { ids: ['one', 'two', 'three'], current: 'one' }; // the last one empty
 const WINDOWS = [
   { app: 'browser', title: 'Mountains at dawn — Browser', x: 80, y: 60, w: 1100, h: 660, dark: false, body: browserBody },
   { app: 'code', title: 'main.js — Code Editor', x: 700, y: 200, w: 1080, h: 680, dark: true, body: codeBody },
   { app: 'files', title: 'Documents', x: 140, y: 380, w: 980, h: 560, dark: false, body: filesBody },
   { app: 'notes', title: 'Notes', x: 1120, y: 90, w: 640, h: 440, dark: true, body: notesBody },
-].map((v, k) => ({ hwnd: k + 1, title: v.title, exe: APPS.find((a) => a.id === v.app).exe, icon: iconOf(v.app), minimized: false, rect: { x: v.x, y: v.y, w: v.w, h: v.h }, thumb: { url: drawn(v.w, v.h, v.title.split(' — ')[0], v.dark, v.body()), w: v.w, h: v.h } }));
+  { app: 'music', title: 'Music', x: 120, y: 120, w: 920, h: 600, dark: true, body: musicBody, desk: 'two' },
+  { app: 'mail', title: 'Mail', x: 980, y: 300, w: 800, h: 600, dark: false, body: mailBody, desk: 'two' },
+].map((v, k) => ({ hwnd: k + 1, desk: v.desk || DESKS.current, at: { x: v.x / W, y: (v.y + BAR) / H, w: v.w / W, h: v.h / H }, title: v.title, exe: APPS.find((a) => a.id === v.app).exe, icon: iconOf(v.app), minimized: false, rect: { x: v.x, y: v.y, w: v.w, h: v.h }, thumb: { url: drawn(v.w, v.h, v.title.split(' — ')[0], v.dark, v.body()), w: v.w, h: v.h } }));
 
 const cover = svgUrl(WALL.replace(`width="${W}" height="${H}" viewBox="0 0 1920 1080"`, 'width="300" height="300" viewBox="900 180 800 800"'));
 const media = { status: 'playing', app: 'Music', title: 'Mountain Sunrise', artist: 'Sample Artist', art: cover, artKey: 'sample', duration: 214, position: 87, updated: Date.now(), canPlayPause: true, canPrev: true, canNext: true };
@@ -89,11 +94,12 @@ const ANSWERS = {
   'prefs:get': () => prefs.forPage(look), 'prefs:set': (_e, p) => { look = { ...look, ...p }; return prefs.forPage(look); },
   'apps:list': () => APPS.map(({ icon: _i, ...a }) => a), 'apps:icon': (_e, id) => iconOf(id), 'favorites:get': () => ['browser', 'files', 'code', 'music', 'mail', 'notes', 'terminal'],
   'wallpaper:get': () => ({ kind: 'image', url: svgUrl(WALL), poster: null }), 'net:get': () => ({ kind: 'wifi', name: 'Network' }), 'volume:get': () => ({ on: true }), 'mic:get': () => mic, 'mic:devices': () => ({ devices: [], mic }),
+  'desks:get': () => ({ n: DESKS.ids.length, at: DESKS.ids.indexOf(DESKS.current) }),
   'battery:get': () => ({ mouse: { name: 'Mouse', level: 80, charging: false, off: false }, headset: { name: 'Headphones', level: 65, charging: false, off: false } }), 'audio:devices': () => devices,
   'programs:list': () => [['music', 0.7], ['browser', 1], ['games', 0.35]].map(([id, level]) => ({ key: id, name: APPS.find((a) => a.id === id).name, level, muted: false })), 'programs:icon': (_e, key) => iconOf(key),
   'center:info': () => ({ setupMode: false, uninstallRequested: false, sandbox: false, version: require('../package.json').version, installed: { version: require('../package.json').version, dir: 'C:\\Users\\User\\AppData\\Local\\Programs\\Gnomish Shell' }, target: '', shellRunning: true, autostart: true, desktopShortcut: true, accents: prefs.ACCENTS, defaults: prefs.DEFAULTS, recordings: 'C:\\Users\\User\\Videos\\Screen Recordings', reducedMotion: false }),
 };
-for (const ch of ['overview:toggle', 'overview:show', 'overview:hide', 'overview:slots', 'windows:activate', 'windows:close', 'windows:end', 'apps:launch', 'apps:hide', 'favorites:set', 'wallpaper:geometry', 'popover:open', 'popover:close', 'popover:resize', 'system:action', 'tray:toggle', 'volume:set', 'volume:mute', 'audio:select', 'mic:mute', 'mic:select', 'programs:set', 'media:control', 'notifications:icon', 'notifications:clear', 'renderer:ready', 'rec:toggle', 'rec:state', 'center:window', 'center:open']) ANSWERS[ch] = () => null;
+for (const ch of ['overview:toggle', 'overview:show', 'overview:hide', 'overview:slots', 'windows:activate', 'windows:close', 'windows:end', 'apps:launch', 'apps:hide', 'favorites:set', 'wallpaper:geometry', 'popover:open', 'popover:close', 'popover:resize', 'system:action', 'tray:toggle', 'volume:set', 'volume:mute', 'audio:select', 'mic:mute', 'mic:select', 'programs:set', 'media:control', 'notifications:icon', 'notifications:clear', 'renderer:ready', 'rec:toggle', 'rec:state', 'center:window', 'center:open', 'desks:go', 'desks:move', 'desks:step', 'overview:live']) ANSWERS[ch] = () => null;
 for (const [ch, fn] of Object.entries(ANSWERS)) ipcMain.handle(ch, fn);
 
 // ---------------------------------------------------------------- pages and pictures
@@ -138,8 +144,8 @@ async function main() {
 
   const ov = await page(R('overview.html'), W, H - BAR, 'src/preload.js');
   ov.webContents.send('apps:ready');
-  ov.webContents.send('overview:open', { windows: WINDOWS.map(({ thumb: _t, ...w }) => w), thumbs: Object.fromEntries(WINDOWS.map((w) => [w.hwnd, w.thumb])), mode: 'windows', token: 1, place: await js(ov, `({ monitorX: screenX, monitorY: screenY - ${BAR}, width: innerWidth, height: innerHeight })`) });
-  await until(ov, `document.querySelectorAll('#windows img.thumb').length === ${WINDOWS.length} && document.querySelectorAll('#dash-apps .dash-item').length >= 7 && !!pendingStart`, 'the overview laid out');
+  ov.webContents.send('overview:open', { windows: WINDOWS.map(({ thumb: _t, ...w }) => w), thumbs: Object.fromEntries(WINDOWS.map((w) => [w.hwnd, w.thumb])), desks: DESKS, mode: 'windows', token: 1, place: await js(ov, `({ monitorX: screenX, monitorY: screenY - ${BAR}, width: innerWidth, height: innerHeight })`) });
+  await until(ov, `document.querySelectorAll('#windows img.thumb').length === ${WINDOWS.filter((w) => w.desk === DESKS.current).length} && document.querySelectorAll('#dash-apps .dash-item').length >= 7 && !!pendingStart`, 'the overview laid out');
   ov.webContents.send('overview:shown');
   await until(ov, `document.body.classList.contains('settled')`, 'the previews landed');
   bar.webContents.send('overview:state', true);

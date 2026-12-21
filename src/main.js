@@ -20,6 +20,9 @@ const recorder = require('./recorder');
 const prefs = require('./prefs');
 const { tr } = require('./i18n');
 const corner = require('./corner');
+const livePreviews = require('./live-previews');
+const makeSwitcher = require('./switcher');
+const makeDesktops = require('./desktops');
 
 const BAR_H = 32;
 const APPBAR_MSG = 0x8001; // WM_APP + 1
@@ -146,7 +149,7 @@ const preload = path.join(__dirname, 'preload.js');
 let ownHwndCache = null;
 function ownHwnds() {
   if (ownHwndCache) return ownHwndCache;
-  const list = [...[...bars.values()].map((b) => b.win), overview, popover].filter(alive).map((w) => win32.hwndFromBuffer(w.getNativeWindowHandle()));
+  const list = [...[...bars.values()].map((b) => b.win), overview, popover, switcher.window()].filter(alive).map((w) => win32.hwndFromBuffer(w.getNativeWindowHandle()));
   if (topbar && overview && popover) ownHwndCache = list;
   return list;
 }
@@ -205,6 +208,7 @@ let overviewClosingUntil = 0;
 let placesVersion = 0;
 const forgetPlaces = () => { placesVersion++; };
 
+const TIP_H = 130; // room for the tallest hint and its shadow
 class Bar {
   constructor(id) {
     this.id = id;
@@ -240,7 +244,18 @@ class Bar {
       win.webContents.on('console-message', (e) => dlog(`[topbar ${id}]`, e.message));
       win.webContents.on('input-event', (_e, ev) => { if (ev.type === 'mouseDown' || ev.type === 'mouseUp') dlog(`[topbar ${id} input]`, ev.type, ev.x, ev.y); });
     }
-    reviveOnCrash('topbar ' + id, win, null, () => {
+    // The hints (tip.js) lie under the bar, in a window the page opens for itself. It stays, hidden, for the next one.
+    this.tip = null;
+    win.webContents.setWindowOpenHandler(({ url }) => (url !== 'about:blank' ? { action: 'deny' } : { action: 'allow',
+      overrideBrowserWindowOptions: baseWindowOptions({ ...this.tipBounds(), type: 'toolbar', transparent: true, focusable: false, hasShadow: false, thickFrame: false }) }));
+    win.webContents.on('did-create-window', (tip) => {
+      this.dropTip();
+      this.tip = tip;
+      tip.setIgnoreMouseEvents(true);
+      tip.setAlwaysOnTop(true, 'screen-saver');
+      win32.disableDwmTransitions(win32.hwndFromBuffer(tip.getNativeWindowHandle()));
+    });
+    reviveOnCrash('topbar ' + id, win, () => this.dropTip(), () => {
       this.send('bar:away', this.away);
       this.send('overview:state', overviewOpen && this === overviewBar());
       this.send('popover:state', popoverKind !== null && popoverBar === this ? popoverKind : null);
@@ -248,7 +263,10 @@ class Bar {
     win.once('ready-to-show', () => {
       if (!alive(win)) return;
       win.setBounds(this.winBounds()); // a window created on another monitor can come out at the wrong scale
+      if (this.away) win.setOpacity(0);
       win.showInactive();
+      // Started under a fullscreen video: shown for the first time, the window is back where it was made, over it.
+      if (this.away) { win.setBounds(this.winBounds()); win.setOpacity(1); }
       slog(`topbar ${id} shown at +` + Math.round(process.uptime() * 1000) + 'ms', JSON.stringify(win.getBounds()));
       this.reserve();
     });
@@ -261,6 +279,16 @@ class Bar {
   }
 
   send(channel, payload) { if (alive(this.win)) this.win.webContents.send(channel, payload); }
+
+  tipBounds() { const b = this.bounds(); return { x: b.x, y: b.y + BAR_H, width: b.width, height: TIP_H }; }
+  showTip(on) {
+    if (!alive(this.tip)) return;
+    if (!on || this.away) { this.tip.hide(); return; }
+    this.tip.setBounds(this.tipBounds());
+    this.tip.showInactive();
+    this.tip.moveTop();
+  }
+  dropTip() { if (alive(this.tip)) this.tip.destroy(); this.tip = null; }
 
   // The monitor, in DIPs. One that was just unplugged keeps its last place until updateBars runs.
   display() {
@@ -357,6 +385,7 @@ class Bar {
     this.returnTimer = null;
     if (away === this.away) return;
     this.away = away;
+    if (away) this.showTip(false);
     health.trace(away ? 'bar away' : 'bar back', this.id);
     audio.watch([...bars.values()].some((b) => !b.away)); // who uses the microphone: only while a bar can show it
     const closingLeft = this === overviewBar() ? overviewClosingUntil - Date.now() : 0;
@@ -416,6 +445,7 @@ class Bar {
     bars.delete(this.id);
     ownHwndCache = null;
     win32.removeAppBar(this.hwnd);
+    this.dropTip();
     if (alive(this.win)) this.win.destroy();
   }
 }
@@ -625,8 +655,11 @@ function createOverview() {
   // real desktop behind (Wallpaper Engine plays its own copy of the video, at another moment than
   // ours), instead of being swapped for it in one frame; and a window shown before its first frame
   // is painted shows the desktop, not a black flash.
+  // A tool window (WS_EX_TOOLWINDOW): browsers stop drawing when another window covers them whole, but do
+  // not count such ones. So a video under the overview goes on, and its live preview with it.
   overview = new BrowserWindow(baseWindowOptions({
     x: b.x, y: b.y, width: b.width, height: b.height,
+    type: 'toolbar',
     transparent: true,
     backgroundColor: '#00000000',
   }));
@@ -639,8 +672,12 @@ function createOverview() {
   overview.on('blur', () => {
     dlog('overview blur; fg-other');
     // Clicking another window (e.g. a notification) closes the overview, like in GNOME.
-    if (overviewOpen && !(popover && popover.isFocused())) setTimeout(() => {
-      if (overviewOpen && alive(overview) && !overview.isFocused() && !(popover && popover.isFocused())) hideOverview({ restore: false });
+    const left = () => overviewOpen && alive(overview) && !overview.isFocused() && !(popover && popover.isFocused());
+    if (left()) setTimeout(async () => {
+      // Another workspace (Ctrl+Win+arrow): Windows gave the focus to a window there. The overview stays.
+      if (left() && Date.now() > deskSwitchUntil && desktops.state) await desktops.refresh();
+      if (!left()) return;
+      if (Date.now() < deskSwitchUntil) keepOverviewInFront(); else hideOverview({ restore: false });
     }, 120);
   });
 }
@@ -650,6 +687,11 @@ function createOverview() {
 async function windowsForOverview() {
   const tl = Date.now();
   const list = win32.listWindows(ownHwnds());
+  if (desktops.state) { // those of the other workspaces as well
+    for (const w of list) w.desk = desktops.state.current;
+    const here = new Set(list.map((w) => w.hwnd));
+    list.push(...desktops.state.others.filter((w) => !here.has(w.hwnd) && win32.isWindow(w.hwnd)).map((w) => ({ ...w })));
+  }
   dlog('listWindows ' + (Date.now() - tl) + 'ms, ' + list.length + ' windows');
   const ob = overviewBounds();
   await Promise.all(list.map(async (w) => {
@@ -658,11 +700,85 @@ async function windowsForOverview() {
     if (w.rect && !w.minimized) {
       const d = screen.screenToDipRect(null, { x: w.rect.left, y: w.rect.top, width: w.rect.right - w.rect.left, height: w.rect.bottom - w.rect.top });
       w.rect = { x: d.x - ob.x, y: d.y - ob.y, w: d.width, h: d.height };
+      const m = screen.getDisplayMatching(d).bounds; // where it lies on its own monitor, in parts of it
+      w.at = { x: (d.x - m.x) / m.width, y: (d.y - m.y) / m.height, w: d.width / m.width, h: d.height / m.height };
     } else {
       w.rect = null;
     }
   }));
   return list;
+}
+
+// ---------------------------------------------------------------- workspaces (desktops.js)
+let lastDesk = '';
+let deskSwitchUntil = 0; // the focus wanders off during a switch, and comes back to the overview
+let deskBusy = 0;        // changes the overview asked for itself: it gets them as the answer
+const desktops = makeDesktops({ log: slog, onChange: desksChanged });
+const desksForPage = () => desktops.state && { ids: desktops.state.ids, current: desktops.state.current };
+const desksForBar = () => desktops.state && { n: desktops.state.ids.length, at: desktops.state.ids.indexOf(desktops.state.current) };
+function desksChanged() {
+  const now = desktops.state ? desktops.state.current : '';
+  const moved = !!lastDesk && !!now && now !== lastDesk;
+  lastDesk = now;
+  if (quitting) return;
+  toBars('desks:state', desksForBar());
+  if (!overviewOpen) return;
+  if (moved) { deskSwitchUntil = Date.now() + 700; keepOverviewInFront(); }
+  if (!deskBusy) overviewDesks().then((d) => { if (overviewOpen && alive(overview)) overview.webContents.send('overview:desks', d); }).catch(() => {});
+}
+async function overviewDesks() { return { windows: await windowsForOverview(), desks: desksForPage() }; }
+// After a switch the overview goes back to the window in front there (or to the empty desktop).
+function topWindow() {
+  const top = win32.listWindows(ownHwnds()).find((w) => !w.minimized);
+  return top ? top.hwnd : 0;
+}
+function keepOverviewInFront() {
+  previousFocus = topWindow();
+  if (!alive(overview) || overview.isFocused()) return;
+  win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+  overview.focus();
+}
+async function duringOverview(change) {
+  deskBusy++;
+  deskSwitchUntil = Date.now() + 700;
+  try { await change(); return await overviewDesks(); } finally { deskBusy--; }
+}
+ipcMain.handle('desks:go', (_e, id) => duringOverview(() => desktops.go(String(id), false)));
+ipcMain.handle('desks:move', (_e, hwnd, id) => duringOverview(() => desktops.move(Number(hwnd), String(id))));
+ipcMain.handle('desks:step', (_e, dir) => stepDesk(dir > 0 ? 1 : -1));
+ipcMain.handle('desks:get', () => desksForBar());
+// The workspace to the left or right; carry: with the window in front.
+// One after the other: a second quick press starts from where the first one led.
+let deskSteps = Promise.resolve(), stepsWaiting = 0;
+function stepDesk(dir, carry = false) {
+  if (stepsWaiting > 2) return deskSteps; // the keys are held down
+  stepsWaiting++;
+  deskSteps = deskSteps.then(() => stepOne(dir, carry)).catch(() => {}).finally(() => { stepsWaiting--; });
+  return deskSteps;
+}
+async function stepOne(dir, carry) {
+  const s = desktops.state;
+  const to = s && s.ids[s.ids.indexOf(s.current) + dir];
+  if (!to) return;
+  if (overviewOpen) { overview.webContents.send('overview:step', dir); return; }
+  const fg = carry ? win32.foregroundWindow() : 0;
+  const hwnd = fg && !ownHwnds().includes(fg) && win32.isTaskWindow(fg) ? fg : 0;
+  if (carry && !hwnd) return;
+  if (hwnd) await desktops.move(hwnd, to);
+  await desktops.go(to, !hwnd);
+  if (hwnd) { win32.forceForeground(hwnd); return; }
+  // Windows can leave the focus with a window of the workspace just left, unseen: typing would go there.
+  const now = win32.foregroundWindow();
+  if (!overviewOpen && (!now || win32.isAway(now))) win32.forceForeground(topWindow() || (win32.desktopHost() || {}).hwnd || 0);
+}
+const DESK_KEYS = [['Super+PageUp', -1, false], ['Super+PageDown', 1, false], ['Super+Shift+PageUp', -1, true], ['Super+Shift+PageDown', 1, true]];
+function syncDesktops() {
+  if (quitting || !restCreated) return;
+  for (const [keys, dir, carry] of DESK_KEYS) {
+    if (!prefsNow.workspaces) globalShortcut.unregister(keys);
+    else if (!globalShortcut.isRegistered(keys)) globalShortcut.register(keys, () => { stepDesk(dir, carry); });
+  }
+  if (prefsNow.workspaces) desktops.start(); else desktops.stop();
 }
 
 // Thumbnails are JPEG (much cheaper to encode and ship than PNG) and cached per window, so the
@@ -676,7 +792,36 @@ const THUMB_W = 960;          // until the overview has said how big a preview i
 const THUMB_QUALITY = 90;
 ipcMain.handle('overview:slots', (_e, slots) => {
   for (const [hwnd, w] of Object.entries(slots || {})) if (w > 0) thumbSlots.set(Number(hwnd), Math.min(3840, Math.round(w)));
+  sharpenOthers();
 });
+// A window alone on its workspace has a big preview there: a picture taken for a small one is taken again.
+// (Those of the workspace on screen are drawn live anyway.)
+const sharpened = new Map(); // hwnd -> the width it was done for
+function sharpenOthers() {
+  if (!overviewOpen || !desktops.state) return;
+  for (const { hwnd, minimized } of desktops.state.others) {
+    const need = thumbSlots.get(hwnd), t = thumbCache.get(hwnd);
+    if (minimized || !need || !t || t.w >= need * 0.8 || sharpened.get(hwnd) === need) continue;
+    sharpened.set(hwnd, need);
+    captureWindowAsync(hwnd, captureWidthFor(hwnd)).then((cap) => {
+      if (!cap || quitting) return;
+      thumbCache.set(hwnd, thumbFromCapture(cap));
+      if (overviewOpen && alive(overview)) overview.webContents.send('overview:thumbs', { [hwnd]: thumbCache.get(hwnd) });
+    }).catch(() => {});
+  }
+}
+// The moving previews (live-previews.js), asked for by the overview once it has landed.
+ipcMain.handle('overview:live', (_e, widths) => (overviewOpen ? startLivePreviews('overview', widths) : null));
+function startLivePreviews(who, widths) {
+  if (!prefsNow.livePreviews) return null;
+  const t0 = Date.now();
+  const wanted = Object.entries(widths || {}).filter(([h, w]) => w > 0 && win32.isWindow(Number(h)));
+  const live = wanted.length ? livePreviews.open(who, Object.fromEntries(wanted.map(([h, w]) => [h, Math.min(3840, Math.round(w))]))) : null;
+  dlog('live previews:', who, live ? Object.keys(live.at).length + ' in ' + live.width + 'x' + live.height : 'none', (Date.now() - t0) + 'ms');
+  return live;
+}
+// The closing overview keeps showing their last picture; the page lets go of the capture meanwhile.
+function endLivePreviews() { setTimeout(() => { if (!overviewOpen) livePreviews.close('overview'); }, OVERVIEW_CLOSE_MS + 400); }
 function thumbFrom(img, hwnd) {
   const target = thumbSlots.get(hwnd) || THUMB_W;
   if (img.getSize().width > target) img = img.resize({ width: target, quality: 'best' });
@@ -783,6 +928,7 @@ ipcMain.on('diag:frames', (_e, info) => {
   slog(`bar frames stalled: worst ${worst}ms, ${Math.round(Number(info && info.over) || 0)} gaps over 250ms; lately:`, health.recentTrace(10000));
 });
 function onWindowEvent(kind, hwnd) {
+  if (kind === 'uncloak' || kind === 'foreground') desktops.stir();
   if (kind === 'uncloak') return centreToast(hwnd);
   if (kind === 'minimize') return snapshotWindow(hwnd, true);
   if (kind === 'movestart') { draggingHwnd = hwnd; return; }
@@ -794,6 +940,7 @@ function onWindowEvent(kind, hwnd) {
   health.timed('keep below bar', () => keepBelowBar(hwnd));
   const prev = lastForeground;
   lastForeground = hwnd;
+  switcher.used(hwnd);
   // Focus moving to the overview: it captures everything itself.
   if (prev && prev !== hwnd && !ownHwnds().includes(hwnd)) setTimeout(() => snapshotWindow(prev, false), 0);
 }
@@ -896,35 +1043,43 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   for (const b of bars.values()) b.send('overview:state', b === bar);
   const place = overviewBounds();
   overview.setBounds(place);
-  const windows = await windowsForOverview();
+  // (Tidied up as well: a window that closed by itself on another workspace gave no sign.)
+  await Promise.race([desktops.refresh(true), new Promise((r) => setTimeout(r, 80))]);
   if (gen !== overviewGen) return;
-  let fgPicture = null;
-  if (fgShot) {
-    const cap = await Promise.race([fgShot, new Promise((r) => setTimeout(() => r(null), 150))]);
-    if (gen !== overviewGen) return;
-    if (cap && windows.some((w) => w.hwnd === fg && !w.minimized)) {
-      const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
-      const size = img.getSize();
-      fgPicture = { url: 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64'), w: size.width, h: size.height };
-      // Kept only if the usual capture fails (games PrintWindow draws black).
-      if (!thumbCache.has(fg)) thumbCache.set(fg, fgPicture);
-    }
-  }
-  const T1 = Date.now();
-  // The window in front has its picture from the screen already, and a fresh preview follows.
-  if (fgPicture && rawShot && rawShot.hwnd === fg) rawShot = null; else keepRawShot();
+  const tDesks = Date.now() - T0;
+  const windows = await windowsForOverview();
+  const desks = desksForPage();
+  if (gen !== overviewGen) return;
+  const tWindows = Date.now() - T0;
+  const front = !!fgShot && windows.some((w) => w.hwnd === fg && !w.minimized);
+  if (!front || !rawShot || rawShot.hwnd !== fg) keepRawShot(); // else it is needed only if that picture fails
   const there = new Set(windows.map((w) => w.hwnd));
   // Per-window bookkeeping of windows that are gone does not pile up.
   for (const m of [thumbCache, thumbSlots, lastSnapshot, belowBarMoves]) for (const k of [...m.keys()]) if (!there.has(k)) m.delete(k);
   const cached = {};
   for (const w of windows) if (thumbCache.has(w.hwnd)) cached[w.hwnd] = thumbCache.get(w.hwnd);
-  if (fgPicture) cached[fg] = fgPicture;
-  const ready = rendererReady(moved ? 600 : 250); // laid out anew for the other monitor
+  const ready = rendererReady(moved ? 600 : 300); // laid out anew for the other monitor
   // resume: still on screen (closing) — the renderer turns the animation around instead of restarting.
-  overview.webContents.send('overview:open', { windows, mode, thumbs: cached, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
+  overview.webContents.send('overview:open', { windows, desks, mode, thumbs: cached, front, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
   // Fresh pictures are taken while the renderer lays out its first frame; each one is sent as soon
   // as it is ready, so the previews fill in one by one instead of all after half a second.
   captureThumbnails(windows, gen);
+  // The picture of the window in front takes the longest (it is a screenful): the renderer lays out everything
+  // else meanwhile, and puts it in at last.
+  if (front) {
+    const cap = await Promise.race([fgShot, new Promise((r) => setTimeout(() => r(null), 150))]);
+    let picture = null;
+    if (cap && gen === overviewGen) {
+      const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
+      picture = { url: 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64'), w: cap.width, h: cap.height };
+      if (rawShot && rawShot.hwnd === fg) rawShot = null; // a fresh preview follows
+      // Kept only if the usual capture fails (games PrintWindow draws black).
+      if (!thumbCache.has(fg)) thumbCache.set(fg, picture);
+    } else if (rawShot && rawShot.hwnd === fg) { keepRawShot(); picture = thumbCache.get(fg); }
+    if (gen !== overviewGen) return;
+    overview.webContents.send('overview:front', { token: ready.token, hwnd: fg, picture });
+  }
+  const T1 = Date.now();
   const ok = await ready.promise;
   const T2 = Date.now();
   if (gen !== overviewGen) return;
@@ -937,22 +1092,24 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   overview.focus();
   overview.webContents.send('overview:shown');
   dlog('overview shown; windows=' + windows.length, 'ready=' + ok, 'foreground=' + fgOk, 'visible=' + overview.isVisible());
-  dlog(`open timings: window list ${T1 - T0}ms, renderer ready ${T2 - T1}ms, show+focus ${Date.now() - T2}ms, total ${Date.now() - T0}ms`);
+  dlog(`open timings: workspaces by ${tDesks}ms, windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms later, show+focus ${Date.now() - T2}ms, total ${Date.now() - T0}ms`);
   health.count('overviewOpens');
-  if (Date.now() - T0 > 400) health.log(`slow overview open: window list ${T1 - T0}ms, renderer ready ${T2 - T1}ms (ok=${ok}), show+focus ${Date.now() - T2}ms`);
+  if (Date.now() - T0 > 400) health.log(`slow overview open: windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms (ok=${ok}), show+focus ${Date.now() - T2}ms`);
   setTimeout(() => overviewOpen && debugSnapshot('open-' + Date.now()), 1500);
 }
 
 // Minimized windows are not drawn by Windows: they keep their last snapshot (see snapshotWindow).
 async function captureThumbnails(windows, gen) {
   const t0 = Date.now();
-  const visible = windows.filter((w) => !w.minimized);
+  // On another workspace nothing moves: the picture taken when the window was last seen will do.
+  const elsewhere = (w) => !!desktops.state && w.desk !== desktops.state.current;
+  const visible = windows.filter((w) => !w.minimized && !(elsewhere(w) && thumbCache.has(w.hwnd)));
   const failed = [];
   await Promise.all(visible.map(async (w) => {
     try {
       const cap = await captureWindowAsync(w.hwnd, captureWidthFor(w.hwnd));
       if (gen !== overviewGen || !overviewOpen || !alive(overview)) return;
-      if (!cap) { failed.push(w.hwnd); return; }
+      if (!cap) { if (!elsewhere(w)) failed.push(w.hwnd); return; }
       const t = thumbFromCapture(cap);
       thumbCache.set(w.hwnd, t);
       overview.webContents.send('overview:thumbs', { [w.hwnd]: t });
@@ -1003,6 +1160,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!overviewOpen) return Promise.resolve();
   overviewOpen = false;
   const gen = ++overviewGen;
+  endLivePreviews();
   // "Focus on hover" stays paused until the overview is really gone: with the pointer still over it
   // (it takes 260 ms to close) Windows would activate the overview again — taking the focus off the
   // window just chosen — and when it hid, the focus fell to whatever window came next.
@@ -1010,7 +1168,10 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   let target = activate;
   watchLag('close');
   if (overview.isVisible()) overviewClosingUntil = Date.now() + OVERVIEW_CLOSE_MS;
-  if (!target && restore && previousFocus && win32.isWindow(previousFocus)) target = previousFocus;
+  if (!target && restore && canGoBack()) target = previousFocus;
+  // That one was closed, or moved to another workspace: the next one here, or the desktop. (Not whatever Windows
+  // finds, and not the moved one: the focus would take the user along to its workspace.)
+  if (!target && restore && desktops.state) target = topWindow() || (win32.desktopHost() || {}).hwnd || 0;
   if (target) {
     const tf = Date.now();
     const ok = win32.forceForeground(target);
@@ -1065,14 +1226,68 @@ function cancelOverviewHide() {
 
 function toggleOverview(bar = mainBar) { dlog('toggle, open=' + overviewOpen, 'bar ' + bar.id); overviewOpen ? hideOverview() : showOverview('windows', bar); }
 
+// ---------------------------------------------------------------- Alt+Tab (switcher.js)
+const switcher = makeSwitcher({
+  createWindow(gone) {
+    const b = mainBar.bounds();
+    // A tool window, as the overview: browsers under it go on drawing. It never takes the focus.
+    const win = new BrowserWindow(baseWindowOptions({ x: b.x, y: b.y, width: b.width, height: b.height, type: 'toolbar', transparent: true, focusable: false, hasShadow: false }));
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win32.disableDwmTransitions(win32.hwndFromBuffer(win.getNativeWindowHandle()));
+    win.loadFile(R('switcher.html'));
+    reviveOnCrash('switcher', win, gone);
+    win.webContents.on('console-message', (e) => dlog('[switcher]', e.message));
+    ownHwndCache = null;
+    return win;
+  },
+  windows: () => { closePopover({ restore: false }); return win32.listWindows(ownHwnds()); },
+  current: () => {
+    const fg = win32.foregroundWindow();
+    return ownHwnds().includes(fg) ? previousFocus : fg;
+  },
+  // On the monitor of the window in front.
+  place: () => {
+    const at = win32.monitorOfWindow(win32.foregroundWindow());
+    const bar = (at && [...bars.values()].find((b) => samePoint(b.phys(), at.mon))) || mainBar;
+    return { bounds: bar.bounds(), scale: bar.scale() };
+  },
+  icon: (exe, scale) => apps.iconAt(exe, Math.round(48 * scale)),
+  ready: () => rendererReady(400),
+  picture: (hwnd) => { if (rawShot) keepRawShot(); return thumbCache.get(hwnd); },
+  live: (widths) => startLivePreviews('switcher', widths),
+  endLive: () => livePreviews.close('switcher'),
+  // Without moving previews (or for a window never seen before) a fresh picture of each.
+  refresh: async (list, got) => {
+    for (const w of list) {
+      if (w.minimized || (prefsNow.livePreviews && thumbCache.has(w.hwnd))) continue;
+      captureWindowAsync(w.hwnd, captureWidthFor(w.hwnd)).then((cap) => {
+        if (!cap || quitting) return;
+        thumbCache.set(w.hwnd, thumbFromCapture(cap));
+        got(w.hwnd, thumbCache.get(w.hwnd));
+      }).catch(() => {});
+    }
+  },
+  activate: (hwnd) => {
+    if (overviewOpen) { hideOverview({ restore: false, activate: hwnd }); return; }
+    const ok = win32.forceForeground(hwnd);
+    dlog('switcher activate', hwnd, 'ok=' + ok);
+    syncBars();
+  },
+  altDown: () => win32.altHeld(),
+  ended: () => win32.altTabClosed(),
+  pause: (on) => pauseHoverFocus('switcher', on),
+  log: (s) => dlog(s),
+});
+
 // ---------------------------------------------------------------- focus hand-back
 let previousFocus = 0;
 function rememberFocus() {
   const fg = win32.foregroundWindow();
   if (fg && !ownHwnds().includes(fg)) previousFocus = fg;
 }
+const canGoBack = () => !!previousFocus && win32.isWindow(previousFocus) && !win32.isAway(previousFocus);
 function restoreFocus() {
-  if (previousFocus && win32.isWindow(previousFocus)) win32.forceForeground(previousFocus);
+  if (canGoBack()) win32.forceForeground(previousFocus);
 }
 
 // ---------------------------------------------------------------- popover (calendar / quick settings)
@@ -1175,11 +1390,16 @@ function catalogForRenderer() {
   return apps.getCatalog().map(({ id, name, exe, aumid }) => ({ id, name, exe, aumid }));
 }
 
+ipcMain.handle('tip:show', (e, on) => barOf(e.sender).showTip(!!on));
 ipcMain.handle('overview:toggle', (e) => toggleOverview(barOf(e.sender)));
 ipcMain.handle('overview:show', (e, mode) => showOverview(mode, barOf(e.sender)));
 ipcMain.handle('overview:hide', () => hideOverview());
 
-ipcMain.handle('windows:activate', (_e, hwnd) => hideOverview({ restore: false, activate: hwnd }));
+ipcMain.handle('windows:activate', async (_e, hwnd) => {
+  const there = desktops.state && desktops.state.others.find((w) => w.hwnd === hwnd);
+  if (there) await duringOverview(() => desktops.go(there.desk, false)); // on another workspace
+  return hideOverview({ restore: false, activate: hwnd });
+});
 // Closing a window from its preview: the list comes back as soon as the window is gone (most
 // close within a few frames), or after a moment if it stays — an app asking "save changes?".
 ipcMain.handle('windows:close', async (_e, hwnd) => {
@@ -1187,12 +1407,13 @@ ipcMain.handle('windows:close', async (_e, hwnd) => {
   const t0 = Date.now();
   while (win32.isWindow(hwnd) && win32.isTaskWindow(hwnd) && Date.now() - t0 < 450) await new Promise((r) => setTimeout(r, 25));
   forgetWindow(hwnd);
-  return windowsForOverview();
+  return duringOverview(() => desktops.refresh(true));
 });
 function forgetWindow(hwnd) {
   thumbCache.delete(hwnd);
   lastSnapshot.delete(hwnd);
   thumbSlots.delete(hwnd);
+  sharpened.delete(hwnd);
 }
 // "End task" in an app's menu: its processes end at once, also when it does not answer or only hides in the tray.
 ipcMain.handle('windows:end', async (_e, hwnds, name) => {
@@ -1210,7 +1431,7 @@ ipcMain.handle('windows:end', async (_e, hwnds, name) => {
   while (ok && open.some((h) => win32.isWindow(h)) && Date.now() - t0 < 1500) await new Promise((r) => setTimeout(r, 25));
   for (const h of open) if (!win32.isWindow(h)) forgetWindow(h);
   if (!ok) notice.show(overviewBar().bounds(), { icon: 'alert', title: tr('endTaskFailed', String(name || '')), text: tr('endTaskWhy') }, baseWindowOptions);
-  return windowsForOverview();
+  return duringOverview(() => desktops.refresh(true));
 });
 
 ipcMain.handle('apps:list', () => catalogForRenderer());
@@ -1576,15 +1797,21 @@ function restoreTaskbar() {
 let prefsNow = prefs.read();
 const pagePrefs = () => prefs.forPage(prefsNow);
 
-// A tap of Win opens the overview, or (switched off) Windows' Start menu: then there is no hook at all.
+// A tap of Win opens the overview, or (switched off) Windows' Start menu; Alt+Tab is the shell's own or
+// Windows'. With both switched off there is no hook at all.
 let superHooked = false;
+let restCreated = false; // the overview, the popover: made once the bar is up
 let superHookTurn = Promise.resolve(); // one change after the other: a hook still starting cannot be stopped
 function syncSuperHook() {
   superHookTurn = superHookTurn.then(async () => {
-    if (quitting || superHooked === prefsNow.winKey) return;
-    superHooked = prefsNow.winKey;
+    if (quitting) return;
+    win32.setHookWants({ tap: prefsNow.winKey, altTab: prefsNow.altTab });
+    if (prefsNow.altTab) { if (restCreated) switcher.prepare(); } else { switcher.stop(); ownHwndCache = null; }
+    const wanted = prefsNow.winKey || prefsNow.altTab;
+    if (superHooked === wanted) return;
+    superHooked = wanted;
     if (!superHooked) { win32.stopSuperHook(); slog('super key hook: off'); return; }
-    const where = await win32.startSuperHook(() => toggleOverview());
+    const where = await win32.startSuperHook(() => toggleOverview(), (what) => { if (!quitting && restCreated) switcher.key(what); });
     slog('super key hook: ' + where);
     if (!where) console.warn('Super key hook unavailable; use Alt+F1');
   }).catch((e) => slog('super key hook failed:', e.message));
@@ -1613,8 +1840,9 @@ function onPrefsChanged(next) {
   syncMicLevel(next);
   syncSuperHook();
   syncCorner();
+  syncDesktops();
   toBars('prefs:changed', pagePrefs());
-  for (const w of [overview, popover]) if (alive(w)) w.webContents.send('prefs:changed', pagePrefs());
+  for (const w of [overview, popover, switcher.window()]) if (alive(w)) w.webContents.send('prefs:changed', pagePrefs());
   if (next.language !== spoke) {
     apps.relabel();
     if (alive(overview)) overview.webContents.send('apps:ready'); // the list again: the names, and their order
@@ -1660,6 +1888,7 @@ function cleanup() {
   quitting = true;
   try { globalShortcut.unregisterAll(); } catch { /* app already torn down */ }
   win32.stopSuperHook();
+  desktops.stop(true);
   win32.unwatchWindows();
   win32.removeAppBar();
   volume.release();
@@ -1781,13 +2010,14 @@ app.whenReady().then(async () => {
   // The bar comes first: at sign-in the machine is busy with everything else starting, and three
   // pages loading at once made each of them (the bar too) slower. The overview and the menus are
   // created once the bar is on screen (or after 1.5 s at the latest); nobody opens them sooner.
-  let restCreated = false;
   const createRest = () => {
     if (restCreated || quitting) return;
     restCreated = true;
     updateBars(); // the other monitors
     createOverview();
     createPopover();
+    setTimeout(syncDesktops, 1500);
+    setTimeout(() => { if (!quitting && prefsNow.altTab) switcher.prepare(); }, 2500); // the first Alt+Tab is as quick as the rest
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
     syncMicLevel(prefsNow);

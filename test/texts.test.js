@@ -33,7 +33,7 @@ test('every text the shell asks for exists', () => {
   assert.throws(() => texts.text('en', 'no such text'));
 });
 test('the pages have no Russian of their own', () => {
-  for (const f of ['renderer/topbar.html', 'renderer/overview.html', 'renderer/popover.html', 'renderer/notice.html', 'renderer/recorder.html', 'renderer/topbar.js', 'renderer/overview.js', 'center/index.html']) assert.ok(!RUSSIAN.test(read(f)), f);
+  for (const f of ['renderer/topbar.html', 'renderer/overview.html', 'renderer/popover.html', 'renderer/notice.html', 'renderer/recorder.html', 'renderer/switcher.html', 'renderer/switcher.js', 'renderer/live.js', 'renderer/topbar.js', 'renderer/overview.js', 'center/index.html']) assert.ok(!RUSSIAN.test(read(f)), f);
 });
 test('dates', () => {
   const d = new Date(2026, 11, 3, 0, 5, 9);

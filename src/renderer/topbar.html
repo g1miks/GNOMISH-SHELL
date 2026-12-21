@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-tips="below">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
@@ -57,11 +57,8 @@
   .charge .bolt svg.icon { width: 10px; height: 10px; }
   .charge.charging .bolt { display: inline-grid; }
   .charge.low { color: #ff8a75; }
-  /* The model, slid out by a click. The negative margin takes back the gap while it is shut. */
-  .charge .model { display: grid; grid-template-columns: 0fr; margin-left: -5px; opacity: 0;
-    transition: grid-template-columns 320ms var(--ease-out), margin-left 320ms var(--ease-out), opacity 180ms var(--ease); }
-  .charge .model > span { min-width: 0; overflow: hidden; white-space: nowrap; }
-  .charge.open .model { grid-template-columns: 1fr; margin-left: 0; opacity: 1; }
+  /* Nothing to press: the model and the rest are in the hint (tip.js), which stays there on a click. */
+  .charge.panel-button:active { background: rgba(255, 255, 255, 0.15); transform: none; }
 
   /* Workspace indicator as in GNOME: the current workspace is the wide pill, the spare
      (empty) one next to it a dim dot. */
@@ -84,6 +81,14 @@
   }
   #activities:hover .pill { width: 36px; }
   #activities.active .pill { width: 44px; }
+  /* With workspaces: a dot for each, the one on screen drawn out into the pill. */
+  #activities .ws { width: 8px; height: 8px; border-radius: 4px; background: var(--fg); opacity: 0.4;
+    transition: width 260ms var(--ease-out), opacity 200ms var(--ease); }
+  #activities:hover .ws { opacity: 0.6; }
+  #activities .ws.on { width: 32px; opacity: 1; }
+  #activities.active .ws.on { width: 40px; }
+  #activities .ws.new { animation: wsIn 260ms var(--ease-out); }
+  @keyframes wsIn { from { width: 0; opacity: 0; } }
 
   #clock { font-variant-numeric: tabular-nums; gap: 9px; }
   #clock .date { font-weight: 700; }
@@ -183,8 +188,8 @@
   <div class="right">
     <button class="panel-button" id="mic" hidden></button>
     <div class="charges">
-      <button class="charge panel-button" id="charge-mouse" hidden></button>
-      <button class="charge panel-button" id="charge-headset" hidden></button>
+      <button class="charge panel-button" id="charge-mouse" data-tip-stays hidden></button>
+      <button class="charge panel-button" id="charge-headset" data-tip-stays hidden></button>
     </div>
     <button class="panel-button" id="status" data-t-label="systemMenu" aria-label="System menu">
       <span id="net"></span>
@@ -196,6 +201,7 @@
 <script src="icons.js"></script>
 <script src="texts.js"></script>
 <script src="prefs.js"></script>
+<script src="tip.js"></script>
 <script src="topbar.js"></script>
 </body>
 </html>

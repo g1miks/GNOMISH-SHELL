@@ -35,7 +35,7 @@ let served = { note: sign(noteFor()), body: zip, cutAt: 0 };
 let asked = [];
 const server = http.createServer((q, r) => {
   asked.push(q.url + (q.headers.range ? ' ' + q.headers.range : ''));
-  if (q.url.endsWith('update.json')) { r.statusCode = served.note ? 200 : 404; return r.end(served.note || ''); }
+  if (/update\.json\?t=\d+$/.test(q.url)) { r.statusCode = served.note ? 200 : 404; return r.end(served.note || ''); }
   const from = q.headers.range ? Number(q.headers.range.match(/\d+/)[0]) : 0;
   r.writeHead(from ? 206 : 200, { 'content-length': served.body.length - from });
   if (served.cutAt) { r.write(served.body.subarray(from, served.cutAt), () => setTimeout(() => r.destroy(), 50)); return; }

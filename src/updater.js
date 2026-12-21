@@ -95,7 +95,8 @@ function create({ dir, current, fetch, releases = RELEASES, publicKey = PUBLIC_K
 
   // ---- looking
   async function check() {
-    const r = await fetch(releases + '/latest/download/update.json', { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    // (GitHub keeps the old answer for some minutes after a release; an address of its own gets the new one.)
+    const r = await fetch(releases + '/latest/download/update.json?t=' + Date.now(), { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000) });
     // A release without the note (0.4.2 and before) has nothing to say.
     if (r.status !== 404) {
       if (!r.ok) throw new Error('GitHub answered ' + r.status);

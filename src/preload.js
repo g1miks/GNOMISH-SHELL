@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 
 contextBridge.exposeInMainWorld('shellApi', {
+  tip: invoke('tip:show'),
   toggleOverview: invoke('overview:toggle'),
   showOverview: invoke('overview:show'),
   hideOverview: invoke('overview:hide'),
@@ -10,6 +11,15 @@ contextBridge.exposeInMainWorld('shellApi', {
   closeWindow: invoke('windows:close'),
   endTask: invoke('windows:end'),
   thumbSlots: invoke('overview:slots'),
+  livePreviews: invoke('overview:live'),
+  goDesk: invoke('desks:go'),
+  moveToDesk: invoke('desks:move'),
+  stepDesk: invoke('desks:step'),
+  desks: invoke('desks:get'),
+  switcherLive: invoke('switcher:live'),
+  switcherPoint: (i) => ipcRenderer.send('switcher:point', i),
+  switcherPick: (i) => ipcRenderer.send('switcher:pick', i),
+  switcherCancel: () => ipcRenderer.send('switcher:cancel'),
   listApps: invoke('apps:list'),
   hideApp: invoke('apps:hide'),
   appIcon: invoke('apps:icon'),
@@ -56,7 +66,9 @@ contextBridge.exposeInMainWorld('shellApi', {
   on: (channel, fn) => {
     const allowed = ['bar:away', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
-      'battery:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed'];
+      'battery:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
+      'desks:state', 'overview:desks', 'overview:step', 'overview:front',
+      'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:close'];
     if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
