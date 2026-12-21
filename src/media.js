@@ -26,7 +26,9 @@ function start() {
     }
   });
   proc.stdin.on('error', () => { /* helper gone; 'exit' cleans up */ });
-  proc.on('exit', () => {
+  const p = proc;
+  p.on('error', () => p.emit('exit')); // PowerShell could not be started
+  p.once('exit', () => {
     proc = null;
     buf = '';
     art = { key: '', url: null };

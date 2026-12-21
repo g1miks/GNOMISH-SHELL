@@ -1,6 +1,6 @@
 {
   "name": "gnomish-shell",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "GNOME-style desktop shell for Windows: top bar, Activities overview, dash and app grid",
   "main": "src/boot.js",
   "private": true,
@@ -27,7 +27,7 @@
   ],
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/charge.test.js",
+    "test": "node --test test/charge.test.js test/shell.test.js",
     "center": "electron . --center",
     "quit": "electron . --quit",
     "preview": "electron scripts/render-preview.js preview",

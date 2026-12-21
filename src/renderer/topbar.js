@@ -50,14 +50,16 @@ syncHot();
 // which (main process: network.js); checked on connect/disconnect events and every few seconds,
 // the DOM is touched only when the answer changes.
 let netKey = null;
+let netTitle = null;
 async function renderNet() {
   let c = { kind: 'none', name: '' };
   try { c = await api.getNetwork(); } catch { /* keep "none" */ }
   const key = navigator.onLine === false && c.kind !== 'ethernet' ? 'none' : c.kind;
+  const title = key === 'none' ? 'Нет подключения' : (key === 'ethernet' ? 'Кабель: ' : key === 'wifi' ? 'Wi-Fi: ' : '') + c.name;
+  if (title !== netTitle) $('#net').title = netTitle = title;
   if (key === netKey) return;
   netKey = key;
   $('#net').innerHTML = key === 'ethernet' ? ICONS.ethernet : key === 'none' ? ICONS.wifiOff : ICONS.wifi;
-  $('#net').title = key === 'none' ? 'Нет подключения' : (key === 'ethernet' ? 'Кабель: ' : key === 'wifi' ? 'Wi-Fi: ' : '') + c.name;
 }
 // While a game or video covers the screen the bar is away (off screen): nobody sees these icons,
 // so nothing is polled (each poll is a call into Windows on the shell's main thread). They are
@@ -65,7 +67,7 @@ async function renderNet() {
 let barAway = false;
 api.on('bar:away', (away) => {
   barAway = away;
-  if (!away) { renderNet(); renderVol(); }
+  if (!away) renderNet();
 });
 // Diagnostics: for a few seconds after another app comes forward (a game starting, when the shell
 // used to stutter), the bar's frames are timed; a gap of a quarter second or more goes to the shell's
@@ -102,11 +104,10 @@ addEventListener('prefs', syncNet);
 $('#pwr').innerHTML = ICONS.power;
 
 // Volume icon follows the system: crossed out when muted or at zero, hidden with no audio device.
-// Polled, so changes made elsewhere (keyboard keys, other apps) show up too.
+// The main process (audio.js) tells when that changes, wherever it was changed.
 let volIcon = null;
-async function renderVol() {
-  const v = await api.getVolume();
-  const key = !v ? 'none' : (v.muted || v.level === 0 ? 'mute' : 'on');
+function renderVol(v) {
+  const key = !v ? 'none' : v.on ? 'on' : 'mute';
   if (key === volIcon) return;
   volIcon = key;
   syncVol();
@@ -114,8 +115,8 @@ async function renderVol() {
 }
 function syncVol() { $('#vol').hidden = volIcon === 'none' || !shown('showVolume'); }
 addEventListener('prefs', syncVol);
-renderVol();
-setInterval(() => { if (!barAway) renderVol(); }, 1500);
+api.on('vol:state', renderVol);
+api.getVolume().then(renderVol).catch(() => {});
 
 // Charge of the wireless mouse and headset (main process: battery.js). A sleeping mouse keeps the last
 // level; a headset that is switched off is not shown. Red from the warning level down, unless it is charging.

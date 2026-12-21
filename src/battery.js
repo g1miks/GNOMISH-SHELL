@@ -9,7 +9,9 @@ let low = FIXED || 15;       // set in Gnomish Центр; 0: never said
 const RECOVERED_BY = 10;     // charged this much above it: the next time it runs low is said again
 function setLow(percent) { low = FIXED || percent; }
 
+const RESTART_MS = 60000;    // the worker ended by itself
 let worker = null;
+let stopped = false;
 let state = { mouse: null, headset: null };
 
 // onState({ mouse, headset }): each null (not there, or nothing known yet) or { id, name, level, charging, off }.
@@ -20,6 +22,7 @@ function start(onState, log, file, onLow) {
   if (worker) return;
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* none yet */ }
+  stopped = false;
   worker = new Worker(path.join(__dirname, 'battery-worker.js'), { workerData: { saved } });
   worker.on('message', (m) => {
     if (m.error) { log('battery worker:', m.error); return; }
@@ -30,7 +33,10 @@ function start(onState, log, file, onLow) {
     if (onLow) for (const [key, d] of news.devices) onLow(key, d);
   });
   worker.on('error', (e) => log('battery worker failed:', (e && e.stack) || String(e)));
-  worker.on('exit', () => { worker = null; });
+  worker.on('exit', () => {
+    worker = null;
+    if (!stopped) setTimeout(() => { if (!stopped) start(onState, log, file, onLow); }, RESTART_MS).unref();
+  });
 }
 // Takes what is known now into `saved` -> { changed, devices: those that have just run low }.
 // A device that is not there keeps its entry; one asleep tells nothing new (its level is an old one).
@@ -55,7 +61,7 @@ function save(file, saved, log) {
     fs.renameSync(file + '.tmp', file);
   } catch (e) { log('cannot save charges:', e.message); }
 }
-function stop() { if (worker) worker.postMessage('stop'); }
+function stop() { stopped = true; if (worker) worker.postMessage('stop'); }
 const get = () => state;
 
 module.exports = { start, stop, get, setLow, update };

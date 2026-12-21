@@ -16,6 +16,7 @@ function recover() {
   let settings;
   try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch { return; }
   if (!settings.running) return; // clean exit: the shell already undid everything
+  if (settings.pid && settings.pid !== shellPid) return; // a new shell runs already, and has its own guardian
   const win32 = require(path.join(__dirname, 'win32.js'));
   // (The top bar's AppBar strip is released by Explorer itself once our window is gone.)
   if (settings.taskbarOriginalState !== null && settings.taskbarOriginalState !== undefined) {

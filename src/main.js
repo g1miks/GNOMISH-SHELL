@@ -67,6 +67,26 @@ async function debugSnapshot(tag) {
 const R = (f) => path.join(__dirname, 'renderer', f);
 const alive = (w) => !!w && !w.isDestroyed();
 let quitting = false;
+
+// A page that crashed (out of memory, the graphics driver) used to stay an empty window until the shell was
+// started anew. It is loaded again; when that does not help for long, less and less often.
+const crashes = [];
+function reviveOnCrash(name, win, before, after) {
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (quitting || d.reason === 'clean-exit') return;
+    const now = Date.now();
+    while (crashes.length && now - crashes[0] > 60000) crashes.shift();
+    crashes.push(now);
+    slog('page gone:', name, d.reason, d.exitCode, '- loading it again');
+    if (before) before();
+    setTimeout(() => {
+      if (quitting || !alive(win)) return;
+      if (after) win.webContents.once('did-finish-load', after);
+      win.webContents.reload();
+    }, crashes.length > 3 ? 30000 : 200);
+  });
+}
+app.on('child-process-gone', (_e, d) => { if (!quitting && d.reason !== 'clean-exit' && d.reason !== 'killed') slog('process gone:', d.type, d.name || '', d.reason, d.exitCode); });
 // The media helper is a piped child process: it is stopped first so it never holds up quitting.
 app.on('before-quit', (e) => {
   // A screen recording still running is finished and saved first, then the shell quits.
@@ -137,6 +157,10 @@ const BAR_FADE_IN_MS = 180;
 // frame or two and then be fullscreen again, which made the bar flash in and out. Hiding is at once.
 const BAR_RETURN_SETTLE_MS = 90;
 let overviewClosingUntil = 0;
+// Where the monitors are is asked often (watchCover), and each answer is put together anew by Electron. It
+// is remembered until a monitor changes, and for a second at most (syncBars).
+let placesVersion = 0;
+const forgetPlaces = () => { placesVersion++; };
 
 class Bar {
   constructor(id) {
@@ -149,6 +173,8 @@ class Bar {
     this.reserved = '';       // the strip Explorer last gave this bar
     this.askedAt = 0;
     this.lastBounds = null;
+    this.lastPhys = null;
+    this.placesSeen = -1;
     bars.set(id, this);
     ownHwndCache = null;
 
@@ -171,6 +197,11 @@ class Bar {
       win.webContents.on('console-message', (e) => dlog(`[topbar ${id}]`, e.message));
       win.webContents.on('input-event', (_e, ev) => { if (ev.type === 'mouseDown' || ev.type === 'mouseUp') dlog(`[topbar ${id} input]`, ev.type, ev.x, ev.y); });
     }
+    reviveOnCrash('topbar ' + id, win, null, () => {
+      this.send('bar:away', this.away);
+      this.send('overview:state', overviewOpen && this === overviewBar());
+      this.send('popover:state', popoverKind !== null && popoverBar === this ? popoverKind : null);
+    });
     win.once('ready-to-show', () => {
       if (!alive(win)) return;
       win.setBounds(this.winBounds()); // a window created on another monitor can come out at the wrong scale
@@ -194,16 +225,21 @@ class Bar {
     return screen.getAllDisplays().find((d) => d.id === this.id) || null;
   }
   bounds() {
+    if (this.placesSeen === placesVersion) return this.lastBounds;
+    this.placesSeen = placesVersion;
     const d = this.display();
     if (d) this.lastBounds = d.bounds;
+    this.lastPhys = null;
     return this.lastBounds;
   }
   scale() { const d = this.display(); return d ? d.scaleFactor : 1; }
   // ...and in physical pixels. null, not the bar: while it is off-screen its own display would give
   // the wrong scale.
   phys() {
-    const p = screen.dipToScreenRect(null, this.bounds());
-    return { left: p.x, top: p.y, right: p.x + p.width, bottom: p.y + p.height };
+    const b = this.bounds();
+    if (this.lastPhys) return this.lastPhys;
+    const p = screen.dipToScreenRect(null, b);
+    return this.lastPhys = { left: p.x, top: p.y, right: p.x + p.width, bottom: p.y + p.height };
   }
   // The bar is not hidden for a fullscreen app but moved off every screen: a non-focusable Electron
   // window that is hidden and shown again stops getting mouse input, which left all its buttons dead.
@@ -358,6 +394,7 @@ function createTopbar() {
 // One bar on every monitor besides the primary one, and each strip where its monitor now is.
 function updateBars() {
   if (quitting || !alive(topbar)) return;
+  forgetPlaces();
   const primary = screen.getPrimaryDisplay().id;
   const others = screen.getAllDisplays().filter((d) => d.id !== primary);
   for (const bar of [...bars.values()]) {
@@ -397,6 +434,7 @@ if (process.env.GNOMISH_FGTRACE) {
 // (e.g. after unlocking) — so the windows are checked here, also once a second.
 function syncBars() {
   if (quitting || !alive(topbar)) return;
+  forgetPlaces();
   for (const bar of bars.values()) bar.sync();
   syncForeground();
   if (!fgFullscreen) keepBelowBar(win32.foregroundWindow());
@@ -553,6 +591,7 @@ function createOverview() {
   win32.disableDwmTransitions(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.loadFile(R('overview.html'));
 
+  reviveOnCrash('overview', overview, () => hideOverview());
   overview.webContents.on('console-message', (e) => dlog('[overview]', e.message));
   overview.on('blur', () => {
     dlog('overview blur; fg-other');
@@ -609,8 +648,10 @@ let capSeq = 0;
 const capPending = new Map(); // id -> { resolve, timer }
 function startCaptureWorker() {
   const w = utilityProcess.fork(path.join(__dirname, 'capture-worker.js'), [], { serviceName: 'Gnomish capture' });
+  w.startedAt = Date.now();
   w.on('spawn', () => dlog('capture helper started, pid', w.pid));
   w.on('message', (m) => {
+    if (m.ready) { w.ready = true; return; }
     const p = capPending.get(m.id);
     if (!p) return;
     capPending.delete(m.id);
@@ -637,7 +678,8 @@ function captureWindowAsync(hwnd, maxWidth, timeoutMs = 1500, fromScreen = false
     const worker = capWorker;
     const timer = setTimeout(() => {
       capPending.delete(id);
-      if (capWorker === worker) { // else it has been replaced already
+      // Not when it is only starting: put to death each time, it never got to work on a slow machine.
+      if (capWorker === worker && (worker.ready || Date.now() - worker.startedAt > 10000)) { // else it has been replaced already
         slog('capture timed out', hwnd, win32.windowClass(hwnd), '- restarting the helper');
         stopCaptureWorker(); // stuck inside PrintWindow
       }
@@ -659,6 +701,14 @@ function thumbFromCapture(cap) {
 // active window is refreshed every few seconds and again when it loses focus.
 // Nothing is captured while a fullscreen app (game) runs or the overview is open.
 const SNAPSHOT_EVERY = 4000;
+// The regular picture of the window in front is replaced by the next one 4 s later, nearly always unseen: it is
+// kept as it came and turned into a preview (scaled, encoded: ~13 ms of this thread) only when one is needed.
+let rawShot = null; // the capture
+function keepRawShot() {
+  const cap = rawShot;
+  rawShot = null;
+  if (cap) thumbCache.set(cap.hwnd, health.timed('snapshot encode', () => thumbFromCapture(cap)));
+}
 const lastSnapshot = new Map(); // hwnd -> time
 let lastForeground = 0;
 // Windows' notification banners come down from the top of the screen, centred under the bar, as in
@@ -725,8 +775,16 @@ async function snapshotWindow(hwnd, now) {
   if (!now && last && powerMonitor.getSystemIdleTime() * 1000 >= t - last) return;
   lastSnapshot.set(hwnd, t);
   const cap = await captureWindowAsync(hwnd, captureWidthFor(hwnd));
-  if (!cap || quitting) return;
-  thumbCache.set(hwnd, health.timed('snapshot encode', () => thumbFromCapture(cap)));
+  if (quitting) return;
+  if (!cap) { // minimized before it could be drawn: the last regular picture is the one to show
+    if (rawShot && rawShot.hwnd === hwnd) keepRawShot();
+    return;
+  }
+  if (rawShot && rawShot.hwnd !== hwnd) keepRawShot();
+  rawShot = cap;
+  if (now || win32.foregroundWindow() !== hwnd) keepRawShot(); // not in front any more
+  // Windows long gone, if the overview (which tidies up as well) is never opened.
+  if (thumbCache.size > 30) for (const m of [thumbCache, thumbSlots, lastSnapshot, belowBarMoves]) for (const k of [...m.keys()]) if (!win32.isWindow(k)) m.delete(k);
   dlog('snapshot', now ? 'minimize' : 'blur', hwnd, (Date.now() - t) + 'ms');
 }
 
@@ -809,9 +867,11 @@ async function showOverview(mode = 'windows', bar = mainBar) {
     }
   }
   const T1 = Date.now();
-  const alive = new Set(windows.map((w) => w.hwnd));
+  // The window in front has its picture from the screen already, and a fresh preview follows.
+  if (fgPicture && rawShot && rawShot.hwnd === fg) rawShot = null; else keepRawShot();
+  const there = new Set(windows.map((w) => w.hwnd));
   // Per-window bookkeeping of windows that are gone does not pile up.
-  for (const m of [thumbCache, thumbSlots, lastSnapshot]) for (const k of [...m.keys()]) if (!alive.has(k)) m.delete(k);
+  for (const m of [thumbCache, thumbSlots, lastSnapshot, belowBarMoves]) for (const k of [...m.keys()]) if (!there.has(k)) m.delete(k);
   const cached = {};
   for (const w of windows) if (thumbCache.has(w.hwnd)) cached[w.hwnd] = thumbCache.get(w.hwnd);
   if (fgPicture) cached[fg] = fgPicture;
@@ -902,7 +962,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   // "Focus on hover" stays paused until the overview is really gone: with the pointer still over it
   // (it takes 260 ms to close) Windows would activate the overview again — taking the focus off the
   // window just chosen — and when it hid, the focus fell to whatever window came next.
-  dlog('overview hide restore=' + restore, 'activate=' + activate, new Error().stack.split('\n')[2].trim());
+  if (DEBUG_DIR) dlog('overview hide restore=' + restore, 'activate=' + activate, (new Error().stack.split('\n')[2] || '').trim());
   let target = activate;
   watchLag('close');
   if (overview.isVisible()) overviewClosingUntil = Date.now() + OVERVIEW_CLOSE_MS;
@@ -977,6 +1037,7 @@ function createPopover() {
   popover.setAlwaysOnTop(true, 'screen-saver');
   win32.disableDwmTransitions(win32.hwndFromBuffer(popover.getNativeWindowHandle()));
   popover.loadFile(R('popover.html'));
+  reviveOnCrash('popover', popover, () => closePopover());
   // Ignored while a card is being opened: hiding the old one (calendar <-> quick settings)
   // blurs the window, and that must not cancel the new one.
   popover.on('blur', () => {
@@ -1019,6 +1080,7 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   const x = Math.round(Math.max(b.x + 6, Math.min(b.x + b.width - width - 6, b.x + anchorX - width / 2)));
   popover.setBounds({ x, y: b.y + BAR_H, width, height });
   const ready = rendererReady();
+  mediaShown = kind === 'calendar' ? mediaText(mediaState) : '';
   popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: volume.getVolume(), media: kind === 'calendar' ? mediaState : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
   await ready.promise;
   if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
@@ -1130,15 +1192,21 @@ function warnLowCharge(what, d) {
 ipcMain.handle('battery:get', () => battery.get());
 
 // System volume for the quick-settings slider. get -> { level 0..1, muted } or null (no audio device).
-ipcMain.handle('volume:get', () => volume.getVolume());
-ipcMain.handle('volume:set', (_e, level) => { volume.setVolume(level); });
-ipcMain.handle('volume:mute', (_e, muted) => { volume.setMuted(!!muted); return volume.getVolume(); });
+ipcMain.handle('volume:set', (_e, level) => { volume.setVolume(level); audio.lookSoon(); });
+ipcMain.handle('volume:mute', (_e, muted) => { volume.setMuted(!!muted); audio.lookSoon(); return volume.getVolume(); });
+// For the bar's speaker icon: null (no device) or { on }. Followed by audio.js; asked here only before its first look.
+ipcMain.handle('volume:get', () => {
+  if (audio.vol() !== undefined) return audio.vol();
+  const v = volume.getVolume();
+  return v && { on: !v.muted && v.level > 0 };
+});
 // Speakers, headphones...: the list behind the speaker button, and choosing one (answers with how things
 // are afterwards: each device has a volume of its own).
 ipcMain.handle('audio:devices', () => volume.listDevices());
 ipcMain.handle('audio:select', (_e, id) => {
   const ok = volume.selectDevice(String(id));
   slog('audio output chosen: ' + (ok ? 'ok' : 'failed'));
+  audio.lookSoon();
   return { ok, devices: volume.listDevices(), volume: volume.getVolume() };
 });
 
@@ -1173,11 +1241,15 @@ ipcMain.handle('programs:icon', (_e, key, px) => {
 let mediaState = null;
 let mediaTimer = null;
 let mediaBusy = false;
+let mediaShown = ''; // what the page has: the state comes with the cover, up to some megabytes, every second
+const mediaText = (s) => JSON.stringify(s && { ...s, art: !!s.art });
 async function pollMedia() {
   if (mediaBusy) return;
   mediaBusy = true;
   try { mediaState = await media.get(); } finally { mediaBusy = false; }
-  if (popoverKind === 'calendar' && alive(popover)) popover.webContents.send('media:state', mediaState);
+  if (popoverKind !== 'calendar' || !alive(popover) || mediaText(mediaState) === mediaShown) return;
+  mediaShown = mediaText(mediaState);
+  popover.webContents.send('media:state', mediaState);
 }
 // The helper is a whole PowerShell process (tens of MB): stopped after the calendar has been
 // closed for a while, started again the next time it opens.
@@ -1198,6 +1270,7 @@ function watchMedia(on) {
 ipcMain.handle('media:control', async (_e, cmd) => {
   const s = await media.control(cmd);
   if (s) mediaState = s;
+  mediaShown = ''; // the page has moved ahead of the player: it gets the next state in any case
   return mediaState;
 });
 
@@ -1282,29 +1355,15 @@ ipcMain.handle('wallpaper:geometry', () => {
   return host && { host, monitor: { left: m.left, top: m.top, width: m.right - m.left, height: m.bottom - m.top }, cursor: screen.getCursorScreenPoint() };
 });
 
-ipcMain.handle('popover:open', async (e, kind, anchorX) => {
+ipcMain.handle('popover:open', (e, kind, anchorX) => {
   const bar = barOf(e.sender);
-  if (kind === 'quick') darkStyle = await readDarkStyle();
+  if (kind === 'quick') darkStyle = win32.darkMode();
   const size = kind === 'calendar' ? [600, 372] : [400, 330];
   openPopover(kind, anchorX, size[0], size[1], bar);
 });
 
 // Windows "dark mode" for apps and the system, as the quick-settings Dark Style toggle.
-const PERSONALIZE = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
 let darkStyle = true;
-function readDarkStyle() {
-  return new Promise((resolve) => {
-    execFile('reg.exe', ['query', PERSONALIZE, '/v', 'AppsUseLightTheme'], { windowsHide: true }, (err, out) => {
-      if (err) return resolve(false);
-      resolve(/0x0\s*$/m.test(out));
-    });
-  });
-}
-function writeDarkStyle(dark) {
-  const v = dark ? '0' : '1';
-  const set = (name) => new Promise((r) => execFile('reg.exe', ['add', PERSONALIZE, '/v', name, '/t', 'REG_DWORD', '/d', v, '/f'], { windowsHide: true }, r));
-  return Promise.all([set('AppsUseLightTheme'), set('SystemUsesLightTheme')]);
-}
 ipcMain.handle('popover:close', () => closePopover());
 // The popover window is transparent but still catches clicks, so keep it exactly as tall as its card.
 ipcMain.handle('popover:resize', (_e, height) => {
@@ -1377,9 +1436,8 @@ ipcMain.handle('system:action', async (_e, action) => {
       savePref({ focusOnHover: settings.focusOnHover });
       return settings.focusOnHover;
     case 'toggle-dark':
-      darkStyle = !darkStyle;
-      await writeDarkStyle(darkStyle);
-      return darkStyle;
+      win32.setDarkMode(!win32.darkMode());
+      return darkStyle = win32.darkMode();
   }
 });
 
@@ -1589,15 +1647,40 @@ function startGuardian() {
 // The app catalog from the last run is used at once; the full rescan (PowerShell, icon checks —
 // seconds on a cold boot) waits until the rest of the sign-in has settled.
 const CATALOG_RESCAN_DELAY = 15000;
+let rescanBusy = false;
+let rescanTimer = null;
+let storeTries = 0;
+function rescanSoon(ms) {
+  clearTimeout(rescanTimer);
+  rescanTimer = setTimeout(rescanCatalog, ms);
+}
 async function rescanCatalog() {
+  if (quitting) return;
+  if (rescanBusy || fgFullscreen) { rescanSoon(CATALOG_RESCAN_DELAY); return; } // not next to a game
+  rescanBusy = true;
   try {
     const t0 = Date.now();
     const changed = await apps.refreshCatalog();
     dlog('catalog rescan', (Date.now() - t0) + 'ms', 'changed=' + changed);
+    if (!apps.storeAnswered() && ++storeTries < 4) rescanSoon(60000);
     if (!changed || quitting) return;
     favorites = apps.loadFavorites();
     alive(overview) && overview.webContents.send('apps:ready');
-  } catch (e) { console.error('catalog rescan failed', e); }
+  } catch (e) { slog('catalog rescan failed:', (e && e.stack) || String(e)); } finally { rescanBusy = false; }
+}
+async function startCatalog() {
+  if (apps.loadCachedCatalog()) {
+    favorites = apps.loadFavorites();
+    alive(overview) && overview.webContents.send('apps:ready'); // a page loaded later asks by itself
+    rescanSoon(CATALOG_RESCAN_DELAY);
+  } else {
+    rescanBusy = true;
+    try { await apps.loadCatalog(); } finally { rescanBusy = false; } // first run: nothing saved yet
+    favorites = apps.loadFavorites();
+    alive(overview) && overview.webContents.send('apps:ready');
+  }
+  // A program installed or removed: an installer writes several shortcuts, one after the other.
+  apps.watchShortcuts(() => { if (!quitting) rescanSoon(Math.max(5000, CATALOG_RESCAN_DELAY - process.uptime() * 1000)); });
 }
 
 app.whenReady().then(async () => {
@@ -1606,6 +1689,8 @@ app.whenReady().then(async () => {
   health.log('---- start', 'v' + app.getVersion(), 'pid ' + process.pid, 'at +' + Math.round(process.uptime() * 1000) + 'ms',
     'Windows up ' + Math.round(require('os').uptime()) + 's', process.execPath);
   process.on('uncaughtException', (e) => health.log('uncaught', (e && e.stack) || String(e)));
+  process.on('unhandledRejection', (e) => health.log('unhandled rejection', (e && e.stack) || String(e)));
+  for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, forgetPlaces); // before anyone else hears of it
   health.startHealth(() => app.getAppMetrics(), () => ({ thumbs: thumbCache.size, bars: bars.size, barAway: mainBar ? mainBar.away : false, overviewOpen }));
   loadSettings();
   // The two toggles that are also in quick settings live in prefs.json since Gnomish Центр;
@@ -1616,6 +1701,7 @@ app.whenReady().then(async () => {
   settings.focusOnHover = prefsNow.focusOnHover;
   prefs.watch(onPrefsChanged);
   settings.running = true; // cleared on a clean exit; the guardian acts only if it is still set
+  settings.pid = process.pid; // ...by the shell it watches
   saveSettings();
   createTopbar();
   // The bar comes first: at sign-in the machine is busy with everything else starting, and three
@@ -1630,7 +1716,7 @@ app.whenReady().then(async () => {
     createPopover();
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
-    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog);
+    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); });
     slog('overview and popover created at +' + Math.round(process.uptime() * 1000) + 'ms');
   };
   topbar.once('ready-to-show', () => setTimeout(createRest, 0));
@@ -1639,7 +1725,8 @@ app.whenReady().then(async () => {
   hoverOriginal = win32.getHoverFocus();
   // A shell that died while hover focus was on leaves it on in memory until sign-out:
   // the shell's own setting being on is then the more likely reason, not the user's choice.
-  if (settings.hoverOriginal && hoverOriginal.on && hoverOriginal.delay === HOVER_DELAY_MS) hoverOriginal = settings.hoverOriginal;
+  // (Switched off but with the shell's own delay: it died while hover focus was paused.)
+  if (settings.hoverOriginal && hoverOriginal.delay === HOVER_DELAY_MS) hoverOriginal = settings.hoverOriginal;
   settings.hoverOriginal = hoverOriginal;
   saveSettings();
   applyHoverFocus();
@@ -1666,15 +1753,8 @@ app.whenReady().then(async () => {
   globalShortcut.register('Ctrl+Shift+Alt+R', toggleRecording); // GNOME's screencast shortcut
   if (DEBUG_DIR) globalShortcut.register('Ctrl+Alt+Shift+F12', () => debugSnapshot('manual-' + Date.now()));
 
-  if (apps.loadCachedCatalog()) {
-    favorites = apps.loadFavorites();
-    alive(overview) && overview.webContents.send('apps:ready'); // a page loaded later asks by itself
-    setTimeout(rescanCatalog, CATALOG_RESCAN_DELAY);
-  } else {
-    await apps.loadCatalog(); // first run: nothing saved yet
-    favorites = apps.loadFavorites();
-    alive(overview) && overview.webContents.send('apps:ready');
-  }
+  // Not waited for: on the first run this takes seconds, and everything below has to work meanwhile.
+  startCatalog().catch((e) => slog('app list failed:', (e && e.stack) || String(e)));
   slog('startup done', (Date.now() - t0) + 'ms', 'at +' + Math.round(process.uptime() * 1000) + 'ms', 'work area top ' + win32.workAreaTop(mainBar.phys()), 'taskbar ' + (win32.explorerTray() ? 'found' : 'missing'));
   // Restoring the Windows taskbar on exit changes the work area too: by then the windows are
   // being destroyed, and touching them threw an error dialog that kept the process alive.
@@ -1720,7 +1800,7 @@ async function runStress(cycles) {
     await hideOverview();
     await sleep(350);
     const cal = i % 2 === 0;
-    if (!cal) darkStyle = await readDarkStyle();
+    if (!cal) darkStyle = win32.darkMode();
     openPopover(cal ? 'calendar' : 'quick', cal ? b.width / 2 : b.width - 30, cal ? 600 : 400, cal ? 372 : 330);
     await sleep(cal ? 1300 : 700);
     closePopover();

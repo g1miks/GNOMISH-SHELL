@@ -104,19 +104,31 @@ function ps(script, env = {}) {
 }
 
 // ---------------------------------------------------------------- running shells
-// Main processes of Gnomish Shell (not its helper processes, not this app).
+// Main processes of Gnomish Shell (not its helper processes, not this app). Gnomish Центр looks every few
+// seconds while it is open, so Windows is asked directly; through PowerShell only if that fails.
 async function shellProcesses(onlyUnder) {
-  const r = await ps("Get-CimInstance Win32_Process -Filter \"Name='Gnomish Shell.exe' OR Name='electron.exe'\" | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }");
+  let found;
+  try {
+    const processes = require('../processes');
+    found = processes.byName([EXE.toLowerCase(), 'electron.exe']).map((p) => ({ pid: p.pid, ...processes.details(p.pid) }));
+  } catch { found = await shellProcessesSlow(); }
   const list = [];
-  for (const line of r.stdout.split(/\r?\n/)) {
-    const [pid, exe, ...rest] = line.split('|');
-    const cmd = rest.join('|');
-    if (!pid || !exe || Number(pid) === process.pid) continue;
+  for (const { pid, exe, commandLine: cmd } of found) {
+    if (!pid || !exe || pid === process.pid) continue;
     if (/--type=|--center|ELECTRON_RUN_AS_NODE|guardian\.js/i.test(cmd)) continue;
     // electron.exe only when it runs this project (npm start), not someone else's Electron app.
     if (/electron\.exe$/i.test(exe) && !inside(exe, path.join(app.getAppPath(), 'node_modules'))) continue;
     if (onlyUnder && !inside(exe, onlyUnder)) continue;
-    list.push({ pid: Number(pid), exe });
+    list.push({ pid, exe });
+  }
+  return list;
+}
+async function shellProcessesSlow() {
+  const r = await ps("Get-CimInstance Win32_Process -Filter \"Name='Gnomish Shell.exe' OR Name='electron.exe'\" | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }");
+  const list = [];
+  for (const line of r.stdout.split(/\r?\n/)) {
+    const [pid, exe, ...rest] = line.split('|');
+    list.push({ pid: Number(pid), exe, commandLine: rest.join('|') });
   }
   return list;
 }

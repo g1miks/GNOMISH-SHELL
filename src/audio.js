@@ -1,5 +1,5 @@
-// The microphone and the volume of each program, for the bar and quick settings. audio-worker.js does the
-// work. (The system volume and the choice of speakers are in volume.js, on the main thread.)
+// The microphone, the volume of each program and the state of the speaker icon, for the bar and quick settings.
+// audio-worker.js does the work. (The system volume and the choice of speakers are in volume.js, on the main thread.)
 const path = require('path');
 const { Worker } = require('worker_threads');
 
@@ -10,6 +10,10 @@ let mic = NO_MIC;
 let watching = false;
 let seq = 0;
 let onMic = () => {};
+let onVol = () => {};
+let vol;                  // undefined: not known yet; null: no device; { on }
+let lookTimer = null;
+let restartIn = 2000;
 let log = () => {};
 const pending = new Map(); // id -> { resolve, timer }
 
@@ -18,13 +22,18 @@ function start() {
   const w = worker = new Worker(path.join(__dirname, 'audio-worker.js'));
   w.on('message', (m) => {
     if (m.error) { log('audio worker:', m.error); return; }
-    if (m.mic) { mic = m.mic; onMic(mic); return; }
+    if (m.mic) { mic = m.mic; restartIn = 2000; onMic(mic); return; }
+    if ('vol' in m) { vol = m.vol; onVol(vol); return; }
     settle(m.id, m.result);
   });
   w.on('error', (e) => log('audio worker failed:', (e && e.stack) || String(e)));
   w.on('exit', () => {
     if (worker === w) worker = null; // started again by the next request
     for (const id of [...pending.keys()]) settle(id, null);
+    if (!watching) return; // stopped
+    // Ended by itself: the bar would show the microphone as it was then, for good.
+    setTimeout(() => { if (watching) start(); }, restartIn).unref();
+    restartIn = Math.min(restartIn * 2, 10 * 60000);
   });
   if (watching) w.postMessage({ watch: true });
 }
@@ -45,8 +54,12 @@ function call(cmd, ...args) {
   });
 }
 
-// onMic({ available, muted, users }) whenever that changes, while watched.
-function init(listener, logFn) { onMic = listener; log = logFn; watch(true); }
+// onMic({ available, muted, users }) and onVol(null | { on }) whenever that changes, while watched.
+function init(listener, logFn, volListener) { onMic = listener; log = logFn; onVol = volListener; watch(true); }
+// The shell itself has just changed the volume: the bar follows without waiting for the next look.
+function lookSoon() {
+  if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = null; if (worker && watching) worker.postMessage({ look: true }); }, 60);
+}
 // Nobody sees the bar while games or videos cover every monitor: nothing is looked up then.
 function watch(on) {
   if (on === watching) return;
@@ -56,7 +69,8 @@ function watch(on) {
 function stop() { watching = false; if (worker) worker.postMessage('stop'); }
 
 module.exports = {
-  init, watch, stop,
+  init, watch, stop, lookSoon,
+  vol: () => vol,
   mic: () => mic,
   micState: () => call('micState'),
   setMicMuted: (muted) => call('setMicMuted', !!muted),

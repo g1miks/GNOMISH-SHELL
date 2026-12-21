@@ -76,15 +76,20 @@ let lagOver100 = 0;
 let lastStallLog = 0;
 function watchLoop() {
   let last = Date.now();
+  let cpu = process.cpuUsage();
   setInterval(() => {
     const now = Date.now();
     const lag = now - last - 250;
     last = now;
+    const used = process.cpuUsage(cpu);
+    cpu = process.cpuUsage();
     if (lag > worstLag) worstLag = lag;
     if (lag > 100) lagOver100++;
     if (lag >= STALL_MS && now - lastStallLog > 2000) {
       lastStallLog = now;
-      log(`stall ${lag}ms (main thread); before it:`, recentTrace(lag + 3000));
+      // Little processor time in a long stall: the shell was waiting (the disk, a game loading, the computer
+      // asleep), not working.
+      log(`stall ${lag}ms (main thread, processor time ${Math.round((used.user + used.system) / 1000)}ms); before it:`, recentTrace(lag + 3000));
     }
   }, 250).unref();
 }

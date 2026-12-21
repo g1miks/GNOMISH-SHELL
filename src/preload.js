@@ -53,9 +53,9 @@ contextBridge.exposeInMainWorld('shellApi', {
   recFailed: (message) => ipcRenderer.send('rec:failed', message),
   framesStalled: (info) => ipcRenderer.send('diag:frames', info),
   on: (channel, fn) => {
-    const allowed = ['bar:away', 'frames:watch','overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state',
+    const allowed = ['bar:away', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state',
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
-      'battery:state', 'mic:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed'];
+      'battery:state', 'mic:state', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed'];
     if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },

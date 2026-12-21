@@ -9,7 +9,9 @@ const watch = makeWatch({
   devices: hid.devices, open: hid.open, sleep: hid.sleep, now: Date.now, bluetooth: () => bluetooth.list(),
 }, workerData && workerData.saved, (...a) => parentPort.postMessage({ error: a.join(' ') }));
 
+const AGAIN_MS = 5 * 60000; // after a failure of the calls themselves
 let sent = '';
+let lastError = '';
 let timer = null;
 function check() {
   let next;
@@ -19,8 +21,9 @@ function check() {
     const text = JSON.stringify(now.state);
     if (text !== sent) { sent = text; parentPort.postMessage(now.state); }
   } catch (e) {
-    parentPort.postMessage({ error: String((e && e.stack) || e) });
-    return; // something is wrong with the calls themselves: no point in repeating them
+    next = AGAIN_MS;
+    const text = String((e && e.stack) || e);
+    if (text !== lastError) { lastError = text; parentPort.postMessage({ error: text }); }
   }
   timer = setTimeout(check, next);
 }

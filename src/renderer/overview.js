@@ -265,6 +265,7 @@ function updateWin(el, w) {
   if (w.icon) { if (ai.getAttribute('src') !== w.icon) ai.src = w.icon; ai.hidden = false; } else ai.hidden = true;
   el.querySelector('.title').textContent = w.title;
   el.classList.toggle('minimized', !!w.minimized);
+  el.classList.remove('closing-win'); // still there: the program asks whether to save, or did not want to close
 }
 
 // Previews are sized to their slot and moved only with transforms (composited, no relayout).

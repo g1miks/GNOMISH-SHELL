@@ -12,6 +12,7 @@ const koffi = require('koffi');
 // at display scaling above 100 %. -4: DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2.
 try { koffi.load('user32.dll').func('intptr __stdcall SetThreadDpiAwarenessContext(intptr ctx)')(-4); } catch { /* older Windows */ }
 
+process.parentPort.postMessage({ ready: true });
 process.parentPort.on('message', (e) => {
   const { id, hwnd, maxWidth, fromScreen } = e.data;
   let cap = null;

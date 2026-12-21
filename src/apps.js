@@ -7,6 +7,7 @@
 // left out, and anything else can be hidden by hand (context menu, stored in hidden.json).
 const { app, shell, nativeImage } = require('electron');
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const { execFile } = require('child_process');
 const win32 = require('./win32');
@@ -27,41 +28,47 @@ const SYSTEM_STORE_APPS = /(terminal|терминал|powershell|command prompt|
 
 const BUILTIN = [
   { id: 'builtin:explorer', name: 'Проводник', launch: 'C:\\Windows\\explorer.exe', exe: 'C:\\Windows\\explorer.exe', iconSource: 'C:\\Windows\\explorer.exe' },
-  { id: 'builtin:settings', name: 'Параметры', launch: 'ms-settings:', exe: null, iconSource: 'shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel' },
+  { id: 'builtin:settings', name: 'Параметры', launch: 'ms-settings:', exe: 'C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe', iconSource: 'shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel' },
 ];
 
-function walk(dir, out = [], depth = 0) {
+// The scan runs while the shell is in use, on its main thread: files are read off it, and between two
+// shortcuts the thread is free for everything else. (Read in one go, a cold disk held the shell for a second
+// and more, a quarter of a minute after every start.)
+const breathe = () => new Promise((r) => setImmediate(r));
+
+async function walk(dir, out = [], depth = 0) {
   let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of entries) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (depth < 4) walk(p, out, depth + 1); }
+    if (e.isDirectory()) { if (depth < 4) await walk(p, out, depth + 1); }
     else if (/\.(lnk|url)$/i.test(e.name)) out.push(p);
   }
   return out;
 }
 
 const expandEnv = (s) => (s || '').replace(/%([^%]+)%/g, (m, n) => process.env[n] || process.env[n.toUpperCase()] || m).replace(/\//g, '\\');
-const exists = (p) => { try { return !!p && fs.existsSync(p); } catch { return false; } };
+const statOf = (p) => (p ? fsp.stat(p).catch(() => null) : Promise.resolve(null));
+const exists = async (p) => !!(await statOf(p));
 
 // Console programs (cmd, python.exe, node.exe, git-cmd…) are terminals: PE "Subsystem" == 3.
-function isConsoleExe(file) {
+async function isConsoleExe(file) {
+  let f = null;
   try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const b = Buffer.alloc(4096);
-      fs.readSync(fd, b, 0, 4096, 0);
-      if (b.readUInt16LE(0) !== 0x5a4d) return false;
-      const pe = b.readUInt32LE(0x3c);
-      if (pe + 96 > b.length || b.readUInt32LE(pe) !== 0x4550) return false;
-      return b.readUInt16LE(pe + 24 + 68) === 3;
-    } finally { fs.closeSync(fd); }
-  } catch { return false; }
+    f = await fsp.open(file, 'r');
+    const b = Buffer.alloc(4096);
+    await f.read(b, 0, 4096, 0);
+    if (b.readUInt16LE(0) !== 0x5a4d) return false;
+    const pe = b.readUInt32LE(0x3c);
+    if (pe + 96 > b.length || b.readUInt32LE(pe) !== 0x4550) return false;
+    return b.readUInt16LE(pe + 24 + 68) === 3;
+  } catch { return false; } finally { if (f) await f.close().catch(() => {}); }
 }
 
 // Reads a .lnk or .url into what the catalog needs. `icon` is where the shortcut itself says
 // its picture lives (explicit icon location, .url IconFile), else the target program.
-function readShortcut(file) {
+async function readShortcut(file) {
+  await breathe();
   const r = { file, name: path.basename(file).replace(/\.(lnk|url)$/i, ''), target: '', args: '', scheme: null, iconFile: '' };
   if (/\.lnk$/i.test(file)) {
     let l = {};
@@ -69,10 +76,10 @@ function readShortcut(file) {
     r.target = expandEnv(l.target);
     r.args = l.args || '';
     r.iconFile = expandEnv(l.icon);
-    if (r.iconFile && /\.(exe|dll)$/i.test(r.iconFile) && (l.iconIndex || 0) !== 0 && exists(r.target)) r.iconFile = ''; // numbered resource: the target's own icon is the safer pick
+    if (r.iconFile && /\.(exe|dll)$/i.test(r.iconFile) && (l.iconIndex || 0) !== 0 && await exists(r.target)) r.iconFile = ''; // numbered resource: the target's own icon is the safer pick
   } else {
     let text = '';
-    try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    try { text = await fsp.readFile(file, 'utf8'); } catch { return null; }
     const val = (k) => ((new RegExp('^' + k + '=(.*)$', 'im')).exec(text) || [])[1];
     const url = (val('URL') || '').trim();
     r.scheme = (/^([a-z][a-z0-9+.-]*):/i.exec(url) || [])[1]?.toLowerCase() || null;
@@ -85,18 +92,18 @@ function readShortcut(file) {
 // Where a shortcut's picture may come from, best first: the icon it names itself, then its
 // target program, then the shortcut file. The first that is not Windows' blank "application"
 // icon is used (see pickIconSources).
-function iconCandidatesOf(s) {
+async function iconCandidatesOf(s) {
   const c = [];
-  if (s.iconFile && exists(s.iconFile)) c.push(s.iconFile);
-  if (exists(s.target)) c.push(s.target);
+  if (await exists(s.iconFile)) c.push(s.iconFile);
+  if (await exists(s.target)) c.push(s.target);
   // The shortcut file's own thumbnail carries a little arrow overlay: only a last resort.
   if (!c.length) c.push(s.file);
   return [...new Set(c)];
 }
 
-function toEntry(s, origin) {
+async function toEntry(s, origin) {
   const isExe = /\.exe$/i.test(s.target);
-  const iconCandidates = iconCandidatesOf(s);
+  const iconCandidates = await iconCandidatesOf(s);
   return {
     id: 'lnk:' + s.file.toLowerCase(),
     name: s.name,
@@ -109,56 +116,58 @@ function toEntry(s, origin) {
   };
 }
 
-function scanDesktop() {
+async function scanDesktop() {
   const out = [];
   for (const dir of desktopDirs()) {
     // Only the top level: shortcuts in sub-folders of the desktop belong to those folders.
     let names = [];
-    try { names = fs.readdirSync(dir); } catch { continue; }
+    try { names = await fsp.readdir(dir); } catch { continue; }
     for (const n of names) {
       if (!/\.(lnk|url)$/i.test(n)) continue;
-      const s = readShortcut(path.join(dir, n));
+      const s = await readShortcut(path.join(dir, n));
       if (!s) continue;
       if (s.target) {
-        if (!exists(s.target)) continue;                                            // broken shortcut
-        if (fs.statSync(s.target).isDirectory()) continue;                          // folder shortcut
+        const st = await statOf(s.target);
+        if (!st) continue;                                                          // broken shortcut
+        if (st.isDirectory()) continue;                                             // folder shortcut
         if (/\.(txt|html?|pdf|chm|docx?|xlsx?|pptx?|rar|zip|7z|png|jpe?g|mp4)$/i.test(s.target)) continue; // document, not an app
       }
-      out.push(toEntry(s, 'desktop'));
+      out.push(await toEntry(s, 'desktop'));
     }
   }
   return out;
 }
 
-function scanStartMenu() {
+async function scanStartMenu() {
   const out = [];
   for (const root of START_MENU_DIRS) {
-    for (const file of walk(root)) {
+    for (const file of await walk(root)) {
       const folder = path.relative(root, path.dirname(file));
       if (SYSTEM_FOLDERS.test(folder)) continue;
-      const s = readShortcut(file);
+      const s = await readShortcut(file);
       if (!s || NOT_AN_APP.test(s.name)) continue;
       if (/\.url$/i.test(file)) {
         // Games and apps register themselves as steam://, epic://… links; plain web links are not apps.
         if (!s.scheme || /^(https?|ftp|file)$/.test(s.scheme)) continue;
       } else {
-        if (!/\.exe$/i.test(s.target) || !exists(s.target)) continue;
+        if (!/\.exe$/i.test(s.target) || !(await exists(s.target))) continue;
         if (s.target.toLowerCase().startsWith(WINDIR + '\\')) continue;            // Windows' own tools
-        if (isConsoleExe(s.target)) continue;                                      // terminals / interpreters
+        if (await isConsoleExe(s.target)) continue;                                      // terminals / interpreters
       }
-      out.push(toEntry(s, 'start'));
+      out.push(await toEntry(s, 'start'));
     }
   }
   return out;
 }
 
+// null: Windows did not answer (a busy machine: the time ran out).
 function scanPackagedApps() {
   const script = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress';
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
       { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 16 * 1024 * 1024 },
       (err, stdout) => {
-        if (err || !stdout.trim()) return resolve([]);
+        if (err || !stdout.trim()) return resolve(null);
         try {
           let list = JSON.parse(stdout);
           if (!Array.isArray(list)) list = [list];
@@ -174,7 +183,7 @@ function scanPackagedApps() {
               origin: 'store',
               key: 'uwp:' + a.AppID.toLowerCase(),
             })));
-        } catch { resolve([]); }
+        } catch { resolve(null); }
       });
   });
 }
@@ -200,7 +209,8 @@ function loadIconCache() {
 function saveIconCacheSoon() {
   clearTimeout(iconSaveTimer);
   iconSaveTimer = setTimeout(() => {
-    try { fs.writeFileSync(iconCacheFile(), JSON.stringify(Object.fromEntries(iconCache))); } catch (e) { console.error('icon cache', e); }
+    const tmp = iconCacheFile() + '.tmp'; // a megabyte or more: written off this thread, and whole or not at all
+    fsp.writeFile(tmp, JSON.stringify(Object.fromEntries(iconCache))).then(() => fsp.rename(tmp, iconCacheFile())).catch((e) => console.error('icon cache', e));
   }, 3000);
 }
 
@@ -236,12 +246,15 @@ async function isBlankIcon(file) {
 
 // Picks the first candidate with a real picture; null (letter tile) when every one is blank.
 async function pickIconSources(list) {
-  await Promise.all(list.filter((a) => a.iconCandidates).map(async (a) => {
-    for (const c of a.iconCandidates) {
-      if (/\.(ico|png)$/i.test(c) || !(await isBlankIcon(c))) { a.iconSource = c; return; }
+  const queue = list.filter((a) => a.iconCandidates);
+  const work = async () => {
+    for (let a = queue.shift(); a; a = queue.shift()) {
+      let found = null;
+      for (const c of a.iconCandidates) if (/\.(ico|png)$/i.test(c) || !(await isBlankIcon(c))) { found = c; break; }
+      a.iconSource = found;
     }
-    a.iconSource = null;
-  }));
+  };
+  await Promise.all([work(), work(), work()]); // a few at a time: all at once came back in one long burst
 }
 
 // The last scan is kept on disk, so at startup the grid and dash fill at once from it and the
@@ -279,8 +292,10 @@ function saveCatalogCache() {
 // Desktop shortcuts come first, then installed programs, then Store apps; the first one wins
 // when the same app shows up several times (by name, or by target + arguments). The ids of the
 // losers are kept as aliases, so a favorite pinned from a Start-menu entry still resolves.
+// If Windows does not list its Store apps this time, those of the last scan stay: they used to vanish from the
+// grid until the next start, and from the dash for good.
 async function loadCatalog() {
-  loadHidden();
+  if (!rawCatalog.length) loadHidden(); // later the list in memory is the newer one
   const byName = new Map();
   const byKey = new Map();
   const add = (a) => {
@@ -292,9 +307,12 @@ async function loadCatalog() {
     if (a.key) byKey.set(a.key, a);
   };
   BUILTIN.forEach(add);
-  scanDesktop().forEach(add);
-  scanStartMenu().forEach(add);
-  (await scanPackagedApps()).forEach(add);
+  const packaged = scanPackagedApps(); // takes the longest: meanwhile
+  (await scanDesktop()).forEach(add);
+  (await scanStartMenu()).forEach(add);
+  const store = await packaged;
+  storeAnswered = !!store;
+  (store || rawCatalog.filter((a) => a.id.startsWith('uwp:')).map((a) => ({ ...a, key: a.id }))).forEach(add);
   await pickIconSources([...byName.values()]);
   rawCatalog = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   applyHidden();
@@ -302,10 +320,20 @@ async function loadCatalog() {
   return catalog;
 }
 let lastScanChanged = true;
+let storeAnswered = true;
 // Rescans; resolves to true when the result differs from the saved one.
 async function refreshCatalog() {
   await loadCatalog();
   return lastScanChanged;
+}
+
+// fn() when a shortcut appears in the Start menu or on the desktop, or goes: a program was installed or removed.
+function watchShortcuts(fn) {
+  const look = (dir, recursive) => { // 'rename' is what a new and a removed file give; Windows itself writes into the others
+    try { fs.watch(dir, { recursive }, (ev, name) => { if (ev === 'rename' && (!name || /\.(lnk|url)$/i.test(name))) fn(); }).on('error', () => {}); } catch { /* no such folder */ }
+  };
+  for (const dir of START_MENU_DIRS) look(dir, true);
+  for (const dir of desktopDirs()) look(dir, false);
 }
 
 function getCatalog() { return catalog; }
@@ -321,7 +349,12 @@ function iconFor(source) {
   const p = extractIcon(source).then((url) => {
     iconPending.delete(key);
     // A failed extraction is not remembered, so it is tried again next time.
-    if (url) { iconCache.set(key, url); saveIconCacheSoon(); }
+    if (url) {
+      // Pictures of earlier versions of the same file do not pile up in the cache.
+      for (const k of iconCache.keys()) if (k !== key && k.startsWith(source + '|')) iconCache.delete(k);
+      iconCache.set(key, url);
+      saveIconCacheSoon();
+    }
     return url;
   });
   iconPending.set(key, p);
@@ -425,4 +458,4 @@ function saveFavorites(ids) {
   } catch (e) { console.error('cannot save favorites', e); }
 }
 
-module.exports = { loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, launch, loadFavorites, saveFavorites };
+module.exports = { watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, launch, loadFavorites, saveFavorites };

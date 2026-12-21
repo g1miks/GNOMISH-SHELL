@@ -25,7 +25,9 @@ function start() {
     }
   });
   proc.stdin.on('error', () => { /* helper gone; 'exit' cleans up */ });
-  proc.on('exit', () => {
+  const p = proc;
+  p.on('error', () => p.emit('exit')); // PowerShell could not be started
+  p.once('exit', () => {
     proc = null;
     buf = '';
     for (const req of queue.splice(0)) { clearTimeout(req.timer); req.resolve(null); }

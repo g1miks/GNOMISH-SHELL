@@ -10,6 +10,7 @@
 // through untouched. The main thread stops it by posting WM_QUIT to the thread id sent first.
 const { parentPort } = require('worker_threads');
 const koffi = require('koffi');
+const { makeTap } = require('./supertap');
 
 const user32 = koffi.load('user32.dll');
 const kernel32 = koffi.load('kernel32.dll');
@@ -29,29 +30,19 @@ const GetModuleHandleW = kernel32.func('intptr __stdcall GetModuleHandleW(str16 
 
 const WH_KEYBOARD_LL = 13;
 const WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
-const VK_LWIN = 0x5b, VK_RWIN = 0x5c;
 const VK_MASK = 0xe8; // unassigned; injected so Windows does not treat Win as a lone tap (Start)
 const KEYEVENTF_KEYUP = 2;
 
-let winDown = false;
-let combo = false;
+const isTap = makeTap(VK_MASK);
 const cb = koffi.register((nCode, wParam, lParam) => {
   if (nCode >= 0) {
     const vk = koffi.decode(lParam, 'uint32'); // KBDLLHOOKSTRUCT.vkCode comes first
     const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
     const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
-    if (vk === VK_LWIN || vk === VK_RWIN) {
-      if (down && !winDown) { winDown = true; combo = false; }
-      if (up && winDown) {
-        winDown = false;
-        if (!combo) {
-          keybd_event(VK_MASK, 0, 0, 0);
-          keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
-          parentPort.postMessage('tap');
-        }
-      }
-    } else if (down && winDown && vk !== VK_MASK) {
-      combo = true;
+    if (isTap(vk, down, up, Date.now())) {
+      keybd_event(VK_MASK, 0, 0, 0);
+      keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+      parentPort.postMessage('tap');
     }
   }
   return CallNextHookEx(0, nCode, wParam, lParam);

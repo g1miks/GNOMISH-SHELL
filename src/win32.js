@@ -133,6 +133,22 @@ function isCloaked(hwnd) {
   return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, v, 4) === 0 && v[0] !== 0;
 }
 
+// Windows of Store apps (Settings, Calculator...) belong to one common host program; the app itself owns a
+// window inside. That one is not there while the window is minimized, so what was found is remembered.
+const FindWindowExW = user32.func('intptr __stdcall FindWindowExW(intptr parent, intptr after, str16 cls, str16 title)');
+const hostedApps = new Map(); // hwnd -> exe of the app
+function appPath(hwnd) {
+  const exe = processPath(hwnd);
+  if (!exe || !/\\ApplicationFrameHost\.exe$/i.test(exe)) return exe;
+  const core = FindWindowExW(hwnd, 0, 'Windows.UI.Core.CoreWindow', null);
+  const own = core ? processPath(core) : null;
+  if (own) {
+    if (hostedApps.size > 50) for (const h of hostedApps.keys()) if (!IsWindow(h)) hostedApps.delete(h);
+    hostedApps.set(Number(hwnd), own);
+  }
+  return own || hostedApps.get(Number(hwnd)) || exe;
+}
+
 // The same filter Alt+Tab uses, roughly: visible, unowned, titled, not a tool window, not cloaked.
 function isTaskWindow(hwnd) {
   if (!IsWindowVisible(hwnd)) return false;
@@ -154,7 +170,7 @@ function listWindows(excludeHwnds = []) {
     if (!isTaskWindow(hwnd)) return true;
     const title = windowTitle(hwnd);
     if (!title) return true;
-    const exe = processPath(hwnd);
+    const exe = appPath(hwnd);
     if (exe && /\\(TextInputHost|ShellExperienceHost|SearchHost|StartMenuExperienceHost)\.exe$/i.test(exe)) return true;
     if (title === 'Program Manager') return true;
     // Visible frame (without the invisible resize borders), physical pixels.
@@ -284,33 +300,24 @@ function removeAppBar(hwnd) {
 // Win+<anything> combos still go through untouched.
 const WH_KEYBOARD_LL = 13;
 const WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
-const VK_LWIN = 0x5b, VK_RWIN = 0x5c;
+const { makeTap } = require('./supertap');
 const VK_MASK = 0xe8; // unassigned; injected so the shell doesn't treat Win as a lone tap
 const KEYEVENTF_KEYUP = 2;
 let hook = 0;
 let hookCb = null;
 function installSuperHook(onSuperTap) {
   if (hook) return true;
-  let winDown = false;
-  let combo = false;
+  const isTap = makeTap(VK_MASK);
   hookCb = koffi.register((nCode, wParam, lParam) => {
     if (nCode >= 0) {
       const k = koffi.decode(lParam, KBDLLHOOKSTRUCT);
       const vk = k.vkCode;
       const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
       const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
-      if (vk === VK_LWIN || vk === VK_RWIN) {
-        if (down && !winDown) { winDown = true; combo = false; }
-        if (up && winDown) {
-          winDown = false;
-          if (!combo) {
-            keybd_event(VK_MASK, 0, 0, 0);
-            keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
-            setImmediate(onSuperTap);
-          }
-        }
-      } else if (down && winDown && vk !== VK_MASK) {
-        combo = true;
+      if (isTap(vk, down, up, Date.now())) {
+        keybd_event(VK_MASK, 0, 0, 0);
+        keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+        setImmediate(onSuperTap);
       }
     }
     return CallNextHookEx(0, nCode, wParam, lParam);
@@ -756,6 +763,26 @@ function setHoverFocus(on, delay) {
   return SpiSetValue(SPI_SETACTIVEWINDOWTRACKING, 0, on ? 1 : 0, 0);
 }
 
+// ---- Windows' dark mode: read and written in the registry, where Windows itself keeps it.
+const advapi32 = koffi.load('advapi32.dll');
+const RegGetValueW = advapi32.func('int32 __stdcall RegGetValueW(uintptr key, str16 sub, str16 name, uint32 flags, void *type, _Out_ uint32 *data, _Inout_ uint32 *size)');
+const RegSetKeyValueW = advapi32.func('int32 __stdcall RegSetKeyValueW(uintptr key, str16 sub, str16 name, uint32 type, uint32 *data, uint32 size)');
+const SendMessageTimeoutW = user32.func('intptr __stdcall SendMessageTimeoutW(intptr hwnd, uint32 msg, uintptr wParam, str16 text, uint32 flags, uint32 ms, void *result)');
+const HKCU = 0x80000001, REG_DWORD = 4, RRF_RT_REG_DWORD = 0x10;
+const PERSONALIZE = 'Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
+function darkMode() {
+  const light = [1];
+  return RegGetValueW(HKCU, PERSONALIZE, 'AppsUseLightTheme', RRF_RT_REG_DWORD, null, light, [4]) === 0 && light[0] === 0;
+}
+// -> true if it was saved. The programs and the taskbar change their colours only when they are told: that waits
+// for each of them to answer, so it runs on a worker thread and passes over those that hang.
+function setDarkMode(dark) {
+  const ok = ['AppsUseLightTheme', 'SystemUsesLightTheme'].map((name) => RegSetKeyValueW(HKCU, PERSONALIZE, name, REG_DWORD, [dark ? 0 : 1], 4) === 0);
+  const HWND_BROADCAST = 0xffff, WM_SETTINGCHANGE = 0x1a, SMTO_ABORTIFHUNG = 2;
+  SendMessageTimeoutW.async(HWND_BROADCAST, WM_SETTINGCHANGE, 0, 'ImmersiveColorSet', SMTO_ABORTIFHUNG, 200, null, () => {});
+  return ok.every(Boolean);
+}
+
 // ---- Icons straight from the resources of an .exe / .dll / .ico, at the biggest size they have
 // (PrivateExtractIcons picks the largest image up to the requested size; 256 is the maximum).
 const ICONINFO_T = koffi.struct('ICONINFO_T', { fIcon: 'int32', xHotspot: 'uint32', yHotspot: 'uint32', hbmMask: 'intptr', hbmColor: 'intptr' });
@@ -1063,6 +1090,8 @@ module.exports = {
   keepBelowBar,
   getHoverFocus,
   setHoverFocus,
+  darkMode,
+  setDarkMode,
   isTaskWindow,
   captureWindow,
   captureScreenOf,

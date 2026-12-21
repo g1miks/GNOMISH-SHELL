@@ -20,6 +20,7 @@ let source = null;        // the screen handed to the page's getDisplayMedia
 let out = null;           // write stream of the file being recorded
 let file = null;
 let state = { status: 'idle' };
+let run = 0;              // which start() is the current one
 let resultTimer = null;
 let startTimer = null;
 let stopTimer = null;
@@ -92,25 +93,27 @@ async function start() {
   if (busy()) return;
   clearTimeout(resultTimer);
   setState({ status: 'starting' });
+  const mine = ++run;
+  const dropped = () => mine !== run || state.status !== 'starting'; // stopped again before it began
   try {
     const primary = screen.getPrimaryDisplay();
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
     source = sources.find((s) => s.display_id === String(primary.id)) || sources[0];
     if (!source) throw new Error('no screen to capture');
-    if (state.status !== 'starting') return; // stopped while looking for the screen
+    if (dropped()) return;
     page = new BrowserWindow({
       show: false, width: 320, height: 200, skipTaskbar: true, focusable: false,
       webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     await page.loadFile(path.join(__dirname, 'renderer', 'recorder.html'));
-    if (state.status !== 'starting') return closePage();
+    if (dropped()) return; // its page is closed already
     const { width, height } = primary.size;
     const k = primary.scaleFactor;
     const p = require('./prefs').read(); // frame rate and sound, as set in Gnomish Центр
     page.webContents.send('rec:start', { width: Math.round(width * k), height: Math.round(height * k), fps: p.recordFps, audio: p.recordAudio });
     startTimer = setTimeout(() => fail('Не удалось начать запись', new Error('recorder did not start')), START_TIMEOUT_MS);
   } catch (err) {
-    fail('Не удалось начать запись', err);
+    if (!dropped()) fail('Не удалось начать запись', err);
   }
 }
 
@@ -119,7 +122,8 @@ function stop() {
   if (!busy()) return Promise.resolve(state);
   const done = new Promise((resolve) => stopWaiters.push(resolve));
   if (state.status === 'starting') {
-    // Nothing written yet: just drop it.
+    // Nothing written yet: just drop it. (Its page, closed while loading, is not a failure: see dropped.)
+    run++;
     cleanup();
     settle({ status: 'idle' });
     return done;

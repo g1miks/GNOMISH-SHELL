@@ -5,8 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { execFile } = require('child_process');
 const win32 = require('./win32');
+const processes = require('./processes');
 
 const VIDEO = /\.(mp4|m4v|webm|mkv|mov|avi|ogv)$/i;
 const IMAGE = /\.(jpe?g|png|gif|bmp|webp|apng)$/i;
@@ -14,16 +14,8 @@ const url = (p) => pathToFileURL(p).href;
 const exists = (p) => { try { return !!p && fs.statSync(p).isFile(); } catch { return false; } };
 
 // ---- Wallpaper Engine process
-let runningAt = 0, running = false;
 function weRunning() {
-  if (Date.now() - runningAt < 4000) return Promise.resolve(running);
-  return new Promise((resolve) => {
-    execFile('tasklist.exe', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq wallpaper*'], { windowsHide: true, timeout: 4000 }, (err, out) => {
-      running = !err && /wallpaper(32|64)\.exe/i.test(out || '');
-      runningAt = Date.now();
-      resolve(running);
-    });
-  });
+  try { return processes.byName(['wallpaper32.exe', 'wallpaper64.exe']).length > 0; } catch { return false; }
 }
 
 // ---- Wallpaper Engine config (lives in the Steam library it is installed in)
@@ -110,7 +102,7 @@ function wallpaperEngineChoice() {
 }
 
 async function current() {
-  if (await weRunning()) {
+  if (weRunning()) {
     const w = wallpaperEngineChoice();
     if (w) return w;
   }
