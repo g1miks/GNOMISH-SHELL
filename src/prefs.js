@@ -45,6 +45,7 @@ const DEFAULTS = {
   recordAudio: true,
   hideTaskbar: true,
   focusOnHover: false,
+  autoUpdate: true,      // new versions are fetched from GitHub by themselves (updater.js)
 };
 
 // Settings with a fixed set of values.

@@ -13,6 +13,7 @@ const audio = require('./audio');
 const network = require('./network');
 const battery = require('./battery');
 const notice = require('./notice');
+const processes = require('./processes');
 const media = require('./media');
 const notifications = require('./notifications');
 const recorder = require('./recorder');
@@ -42,6 +43,9 @@ if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) {
   app.quit();
   process.exit(0);
 }
+// Programs opened from the shell start in its working folder; sitting in the program folder they would
+// keep Windows from replacing it (an update).
+try { process.chdir(require('os').homedir()); } catch { /* stays where it is */ }
 
 // GNOMISH_DEBUG=<dir>: log shell events there and save what the overview shows after it opens.
 const DEBUG_DIR = process.env.GNOMISH_DEBUG || null;
@@ -68,6 +72,43 @@ async function debugSnapshot(tag) {
 const R = (f) => path.join(__dirname, 'renderer', f);
 const alive = (w) => !!w && !w.isDestroyed();
 let quitting = false;
+
+// ---------------------------------------------------------------- updates (updater.js; only the installed copy)
+let updates = null;
+let updateNews = {};
+try {
+  updates = require('./updater').forInstalled(slog);
+  if (updates) {
+    health.init(path.dirname(prefs.file()));
+    updateNews = updates.atStart({ auto: prefs.read().autoUpdate, mayLeave: () => !centerOpen() });
+  }
+} catch (e) { slog('updates:', (e && e.stack) || String(e)); }
+// The new version is there: this process makes way for it before anything is on screen.
+if (updateNews.leave) setTimeout(() => process.exit(0), 150); // (the log is written meanwhile)
+// Gnomish Center runs from the same folder: with it open the update waits for another start.
+function centerOpen() { return processes.byName(['gnomish shell.exe']).some((p) => / --center\b/.test(processes.details(p.pid).commandLine || '')); }
+function updateCameUp() { if (updates && topbarShown) updates.cameUp(); }
+let topbarShown = false;
+function startUpdates() {
+  if (!updates) return;
+  setTimeout(updateCameUp, 5000);
+  const { updated, failed } = updateNews;
+  if (updated) {
+    slog('updated to', updated);
+    setTimeout(() => require('./center/installer').registerVersion(updated), 20000);
+  }
+  if (updated || failed) {
+    setTimeout(() => {
+      if (!quitting) notice.show(mainBar.bounds(), { icon: failed ? 'alert' : 'updated', title: tr(failed ? 'updateFailed' : 'updated', failed || updated), text: tr(failed ? 'updateFailedWhy' : 'updatedText') }, baseWindowOptions);
+    }, 4000);
+  }
+  setTimeout(() => { if (!quitting) updates.tidy(); }, 5 * 60000);
+  // Not in the sign-in rush, and never beside a game, a film or a recording.
+  const inTheWay = () => quitting || !prefsNow.autoUpdate || fullscreenAnywhere() || recorder.busy();
+  const look = () => { if (!inTheWay()) updates.auto(inTheWay); };
+  setTimeout(look, 3 * 60000);
+  setInterval(look, 15 * 60000);
+}
 
 // A page that crashed (out of memory, the graphics driver) used to stay an empty window until the shell was
 // started anew. It is loaded again; when that does not help for long, less and less often.
@@ -96,6 +137,7 @@ app.on('before-quit', (e) => {
     recorder.stop().finally(() => app.quit());
     return;
   }
+  updateCameUp(); // closed by the user right after an update: it did work
   quitting = true; media.stop(); notifications.stop(); stopCaptureWorker();
 });
 const preload = path.join(__dirname, 'preload.js');
@@ -611,6 +653,7 @@ async function windowsForOverview() {
   dlog('listWindows ' + (Date.now() - tl) + 'ms, ' + list.length + ' windows');
   const ob = overviewBounds();
   await Promise.all(list.map(async (w) => {
+    w.canEnd = processes.canEnd(w.exe);
     w.icon = await apps.iconAt(w.exe, Math.round(50 * overviewBar().scale()));
     if (w.rect && !w.minimized) {
       const d = screen.screenToDipRect(null, { x: w.rect.left, y: w.rect.top, width: w.rect.right - w.rect.left, height: w.rect.bottom - w.rect.top });
@@ -1143,9 +1186,30 @@ ipcMain.handle('windows:close', async (_e, hwnd) => {
   win32.closeWindow(hwnd);
   const t0 = Date.now();
   while (win32.isWindow(hwnd) && win32.isTaskWindow(hwnd) && Date.now() - t0 < 450) await new Promise((r) => setTimeout(r, 25));
+  forgetWindow(hwnd);
+  return windowsForOverview();
+});
+function forgetWindow(hwnd) {
   thumbCache.delete(hwnd);
   lastSnapshot.delete(hwnd);
   thumbSlots.delete(hwnd);
+}
+// "End task" in an app's menu: its processes end at once, also when it does not answer or only hides in the tray.
+ipcMain.handle('windows:end', async (_e, hwnds, name) => {
+  const open = (Array.isArray(hwnds) ? hwnds : []).map(Number).filter((h) => win32.isWindow(h));
+  let ok = true;
+  const done = new Set();
+  for (const h of open) {
+    const exe = win32.appPath(h), pid = win32.windowPid(h);
+    if (done.has(pid || exe)) continue;
+    done.add(pid || exe);
+    try { if (!processes.end(exe, pid) && win32.isWindow(h)) ok = false; } catch (e) { ok = false; slog('end task:', e.message); }
+  }
+  slog('end task:', open.length + ' windows', ok ? 'ok' : 'refused');
+  const t0 = Date.now();
+  while (ok && open.some((h) => win32.isWindow(h)) && Date.now() - t0 < 1500) await new Promise((r) => setTimeout(r, 25));
+  for (const h of open) if (!win32.isWindow(h)) forgetWindow(h);
+  if (!ok) notice.show(overviewBar().bounds(), { icon: 'alert', title: tr('endTaskFailed', String(name || '')), text: tr('endTaskWhy') }, baseWindowOptions);
   return windowsForOverview();
 });
 
@@ -1528,6 +1592,8 @@ function syncSuperHook() {
 function savePref(patch) {
   try { prefsNow = prefs.write(patch); } catch (e) { console.error('cannot save prefs', e); }
 }
+// The microphone's fill moves with the sound: measured only when its icon may be shown, and may move.
+const syncMicLevel = (p) => audio.meter(p.showMic && p.animations);
 function onPrefsChanged(next) {
   if (quitting) return;
   const spoke = prefsNow.language;
@@ -1544,6 +1610,7 @@ function onPrefsChanged(next) {
     applyHoverFocus();
   }
   battery.setLow(next.lowCharge);
+  syncMicLevel(next);
   syncSuperHook();
   syncCorner();
   toBars('prefs:changed', pagePrefs());
@@ -1690,6 +1757,7 @@ async function startCatalog() {
 }
 
 app.whenReady().then(async () => {
+  if (updateNews.leave) return;
   const t0 = Date.now();
   health.init(path.dirname(prefs.file()));
   health.log('---- start', 'v' + app.getVersion(), 'pid ' + process.pid, 'at +' + Math.round(process.uptime() * 1000) + 'ms',
@@ -1722,10 +1790,11 @@ app.whenReady().then(async () => {
     createPopover();
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
-    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); });
+    syncMicLevel(prefsNow);
+    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); }, (level) => toBars('mic:level', level));
     slog('overview and popover created at +' + Math.round(process.uptime() * 1000) + 'ms');
   };
-  topbar.once('ready-to-show', () => setTimeout(createRest, 0));
+  topbar.once('ready-to-show', () => { topbarShown = true; setTimeout(createRest, 0); startUpdates(); });
   setTimeout(createRest, 1500);
   applyTaskbar(settings.hideTaskbar);
   hoverOriginal = win32.getHoverFocus();
@@ -1758,6 +1827,15 @@ app.whenReady().then(async () => {
   recorder.onChange((st) => dlog('recording', JSON.stringify(st)));
   globalShortcut.register('Ctrl+Shift+Alt+R', toggleRecording); // GNOME's screencast shortcut
   if (DEBUG_DIR) globalShortcut.register('Ctrl+Alt+Shift+F12', () => debugSnapshot('manual-' + Date.now()));
+
+  // The overview gets the new wallpaper ready while it is closed. Once more a little later: Wallpaper Engine
+  // takes a while to draw a scene after its start, and the overview keeps a picture of it.
+  const tellWallpaper = () => { if (!quitting && alive(overview)) overview.webContents.send('wallpaper:changed'); };
+  wallpaper.watch((running) => {
+    slog('Wallpaper Engine', running ? 'started' : 'ended');
+    tellWallpaper();
+    if (running) for (const ms of [6000, 20000]) setTimeout(tellWallpaper, ms);
+  });
 
   // Not waited for: on the first run this takes seconds, and everything below has to work meanwhile.
   startCatalog().catch((e) => slog('app list failed:', (e && e.stack) || String(e)));

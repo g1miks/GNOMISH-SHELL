@@ -8,6 +8,7 @@ const { N, guid, proto, method, release, withEnumerator, withDefaultDevice, each
 
 const IID_IAudioSessionManager2 = guid('77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F');
 const IID_IAudioSessionControl2 = guid('BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D');
+const IID_IAudioMeterInformation = guid('C02216F6-8C67-4B5B-9D00-D008E73E0064');
 const IID_ISimpleAudioVolume = guid('87CE5498-68D6-44E5-9215-6DA47EF883D8');
 const P = {
   query: proto(`int32 __stdcall QueryInterface${N}(void *self, GUID${N} *iid, _Out_ void **out)`),
@@ -156,20 +157,48 @@ function eachMicInQuestion(fn) {
     });
   });
 }
+// How loud the microphone is. Windows measures it anyway while a program listens; the shell only asks for
+// the number and never opens the microphone itself.
+const meters = new Map(); // device id -> IAudioMeterInformation, for those listened to and not muted
+let metering = false;
+function dropMeter(id) { release(meters.get(id)); meters.delete(id); }
+function dropMeters() { for (const id of [...meters.keys()]) dropMeter(id); }
+function setMetering(on) { metering = on; if (!on) dropMeters(); }
+function meterFor(dev, id) {
+  const out = [null];
+  if (method(dev, 3, PROTOS.activate)(dev, IID_IAudioMeterInformation, CLSCTX_ALL, null, out) >= 0 && out[0]) meters.set(id, out[0]);
+}
+// -> the loudest peak since the last question, 0..1; null when there is nothing to measure
+function micPeak() {
+  let loudest = null;
+  for (const [id, meter] of [...meters]) {
+    const peak = [0];
+    if (method(meter, 3, PROTOS.getScalar)(meter, peak) < 0) dropMeter(id); // unplugged
+    else loudest = Math.max(loudest || 0, peak[0]);
+  }
+  return loudest;
+}
 // -> { available, muted, users: [program names] }
 function micState() {
   const st = { available: false, muted: true, users: [] };
+  const measured = new Set();
   eachMicInQuestion((dev, pids) => {
     const muted = [0];
     if (withEndpointVolume(dev, (v) => method(v, 15, PROTOS.getMute)(v, muted)) === null) return;
     st.available = true;
     if (!muted[0]) st.muted = false;
+    if (metering && pids.length && !muted[0]) {
+      const id = deviceId(dev);
+      measured.add(id);
+      if (!meters.has(id)) meterFor(dev, id);
+    }
     for (const pid of pids) {
       const exe = exeOf(pid);
       const name = exe ? nameOf(exe) : tr('aProgram');
       if (!st.users.includes(name)) st.users.push(name);
     }
   });
+  for (const id of [...meters.keys()]) if (!measured.has(id)) dropMeter(id);
   if (!st.available) st.muted = false;
   st.users.sort();
   return st;
@@ -192,4 +221,4 @@ function selectMic(id) {
   return ok;
 }
 
-module.exports = { listPrograms, setProgram, micState, setMicMuted, listMics, selectMic };
+module.exports = { listPrograms, setProgram, micState, micPeak, setMetering, setMicMuted, listMics, selectMic };

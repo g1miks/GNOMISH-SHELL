@@ -148,13 +148,22 @@ function showModel(el) {
 }
 for (const el of document.querySelectorAll('.charge')) el.addEventListener('click', () => showModel(el));
 // The microphone, while a program listens to it (main process: audio.js). A click mutes it and back.
+// While it is listened to, the capsule's fill jumps with the sound; full when that is not measured
+// (animations switched off, or a microphone that does not tell).
+const MIC_H = 9.6; // the capsule's height in the icon
 let mic = null;
+let micLevel = null;
+function fillMic() {
+  const fill = $('#mic .fill');
+  if (fill) fill.setAttribute('transform', 'translate(0 ' + (micLevel === null ? 0 : (1 - micLevel) * MIC_H).toFixed(2) + ')');
+}
+api.on('mic:level', (level) => { micLevel = level; fillMic(); });
 function renderMic(st) {
   mic = st;
   const el = $('#mic');
   el.hidden = !st || !st.users.length || !shown('showMic');
   if (el.hidden) return;
-  if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.mic; }
+  if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.micLive; fillMic(); }
   el.classList.toggle('muted', st.muted);
   el.title = tr('micTitle', st.muted, st.users.join(', '));
   el.setAttribute('aria-label', el.title);

@@ -198,6 +198,14 @@ function forceForeground(hwnd) {
   return ok;
 }
 
+// The process a window belongs to; 0 for a Store app, whose window is its host's (see appPath).
+function windowPid(hwnd) {
+  if (/\\ApplicationFrameHost\.exe$/i.test(processPath(hwnd) || '')) return 0;
+  const pid = [0];
+  GetWindowThreadProcessId(hwnd, pid);
+  return pid[0];
+}
+
 function closeWindow(hwnd) {
   return PostMessageW(hwnd, WM_CLOSE, 0, 0);
 }
@@ -1063,6 +1071,8 @@ module.exports = {
   listWindows,
   forceForeground,
   closeWindow,
+  windowPid,
+  appPath,
   wallpaperPath,
   registerAppBar,
   removeAppBar,

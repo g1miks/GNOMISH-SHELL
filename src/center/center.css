@@ -149,6 +149,8 @@ body { font-size: 14px; }
 .row .rt b { display: block; font-weight: 600; }
 .row .rt small { display: block; color: var(--dim); font-size: 12.5px; margin-top: 2px; line-height: 1.35; }
 .row .keys { display: flex; gap: 6px; }
+.row .news { margin: 4px 0 0; padding-left: 16px; color: var(--dim); font-size: 12.5px; line-height: 1.4; max-height: 150px; overflow-y: auto; }
+.row .news:empty { display: none; }
 .row.lit::after, .toggles.lit::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: rgba(255, 255, 255, 0.16); animation: lit 1400ms var(--out) forwards; }
 @keyframes lit { to { opacity: 0; } }
 .row .rv { color: var(--dim); font-size: 13px; }

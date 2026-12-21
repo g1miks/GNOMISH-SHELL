@@ -39,3 +39,35 @@ test('processes: this one is found, with its file and command line', { skip: pro
   assert.equal(processes.details(4), null); // System: not ours to look into
   assert.deepEqual(processes.byName(['no such program.exe']), []);
 });
+
+test('microphone level: silence is empty, speech moves it, and it sinks slowly', () => {
+  const { levelOf, fall } = require('../src/mic-level');
+  assert.equal(levelOf(0), 0);
+  assert.equal(levelOf(0.001), 0); // the noise of a room
+  assert.equal(levelOf(1), 1);
+  assert.ok(levelOf(0.03) > 0.25 && levelOf(0.03) < levelOf(0.2) && levelOf(0.2) < 1);
+  assert.equal(fall(0.2, 0.9), 0.9); // up at once
+  assert.ok(fall(0.9, 0) > 0.7);
+  assert.equal(fall(0.05, 0), 0);
+});
+test('end task: the program with its helpers, not what else it started', () => {
+  const { family, canEnd } = require('../src/processes');
+  const p = (pid, parent, name) => ({ pid, parent, name });
+  assert.deepEqual(family(10, [p(10, 1, 'Discord.exe'), p(11, 10, 'Discord.exe'), p(12, 11, 'Discord.exe'), p(20, 1, 'Discord.exe')]), [10, 11, 12]);
+  assert.deepEqual(family(31, [p(30, 1, 'steam.exe'), p(31, 30, 'steamwebhelper.exe'), p(32, 31, 'steamwebhelper.exe')]), [30, 31, 32]);
+  assert.deepEqual(family(5, [p(5, 6, 'a.exe'), p(6, 5, 'a.exe')]), [5, 6]); // reused numbers: no endless loop
+  assert.deepEqual(family(99, []), []);
+  assert.equal(canEnd('C:\\Windows\\explorer.exe'), false);
+  assert.equal(canEnd(process.execPath), false);
+  assert.equal(canEnd(null), false);
+  assert.equal(canEnd('C:\\Apps\\Discord.exe'), true);
+});
+test('end task: a running program ends', { skip: process.platform !== 'win32' }, async () => {
+  const { spawn } = require('child_process');
+  const processes = require('../src/processes');
+  const child = spawn('ping.exe', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
+  const exited = new Promise((r) => child.once('exit', r));
+  await new Promise((r) => child.once('spawn', r));
+  assert.equal(processes.end(processes.details(child.pid).exe, child.pid), true);
+  assert.equal(await exited, 1);
+});

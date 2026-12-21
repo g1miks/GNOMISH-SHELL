@@ -58,4 +58,10 @@ if (-not $NoZip) {
   try { & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip 'Gnomish Shell Setup' } finally { Pop-Location }
   if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
   Write-Output ("Zip:   {0} ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
+  # The signed note installed copies find the new version by: it goes into the release with the zip.
+  $key = if ($env:GNOMISH_RELEASE_KEY) { $env:GNOMISH_RELEASE_KEY } else { Join-Path $env:USERPROFILE '.gnomish-shell\update-key.pem' }
+  if (Test-Path $key) {
+    & node (Join-Path $PSScriptRoot 'sign-update.js') $zip
+    if ($LASTEXITCODE -ne 0) { throw 'signing the update failed' }
+  } else { Write-Output 'No signing key: update.json is not made, installed copies will not see this version' }
 }

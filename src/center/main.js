@@ -9,6 +9,7 @@ const path = require('path');
 const fs = require('fs');
 const prefs = require('../prefs');
 const installer = require('./installer');
+const updater = require('../updater');
 const { tr } = require('../i18n');
 
 const setupMode = !installer.runningInstalled();
@@ -79,8 +80,37 @@ ipcMain.handle('center:info', async () => {
     defaults: prefs.DEFAULTS,
     recordings: path.join(app.getPath('videos'), tr('recFolder')),
     reducedMotion: false,
+    updates: updates ? updates.view() : null,
+    justUpdated: process.argv.includes('--updated'),
   };
 });
+
+// ---------------------------------------------------------------- updates (the installed copy only)
+const updates = updater.forInstalled((...a) => console.log(...a));
+let fetching = false; // the window may be closed meanwhile: the download goes on another time
+const answer = async (fn) => {
+  try { return { ok: true, view: await fn() || updates.view() }; } catch (e) {
+    return { ok: false, busy: e instanceof updater.Busy, error: String((e && e.message) || e), view: updates.view() };
+  }
+};
+ipcMain.handle('center:update-check', () => answer(async () => { await updates.check(); }));
+ipcMain.handle('center:update-view', () => (updates ? updates.view() : null));
+ipcMain.handle('center:update-get', () => answer(async () => {
+  if (fetching) throw new updater.Busy('already downloading');
+  fetching = true;
+  let last = 0;
+  try {
+    await updates.download({ progress: (f) => { if (Date.now() - last > 100) { last = Date.now(); send('center:update-progress', f); } } });
+  } finally { fetching = false; }
+}));
+// Closes the shell and this window; both open again as the new version.
+ipcMain.handle('center:update-apply', () => guarded(async () => {
+  if (!updates.ready()) throw new Error('nothing to install');
+  await installer.stopShells(installer.SANDBOX ? installer.paths().dir : null);
+  if (!updates.apply('center')) { installer.launchShell(); throw new Error('the update could not be started'); }
+  setTimeout(() => app.exit(0), 100);
+}));
+ipcMain.handle('center:update-notes', (_e, v) => (/^\d+\.\d+\.\d+$/.test(v) ? shell.openExternal(updater.RELEASES + '/tag/v' + v) : null));
 
 async function guarded(fn) {
   busy = true;

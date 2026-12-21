@@ -614,6 +614,7 @@ const PAGE = {
     return {
       body: [
         productCard(),
+        info.updates ? updatesGroup() : null,
         rows.length ? group(null, null, ...rows) : null,
         group(null, null,
           row({ title: t('languageRow'), sub: t('languageSub'), end: langSegmented(false) }),
@@ -642,6 +643,61 @@ function productCard() {
   }
   return h('div', { class: 'group product' }, h('span', { class: 'p-logo', html: LOGO }),
     h('div', { class: 'rt' }, h('b', {}, inst ? 'Gnomish Shell' : t('notInstalled')), state), btn);
+}
+
+// Updates: what is known, and the one button that takes it a step further (look, download, restart).
+let upStep = null;      // 'check' | 'get' | 'apply' while that runs
+let upFraction = 0;
+api.on('center:update-progress', (f) => { upFraction = f; refresh(); });
+async function updateStep() {
+  const u = info.updates;
+  if (upStep) return;
+  upStep = u.ready ? 'apply' : u.available ? 'get' : 'check';
+  upFraction = 0;
+  refresh();
+  const r = await (upStep === 'apply' ? api.updateApply() : upStep === 'get' ? api.updateGet() : api.updateCheck());
+  if (r.ok && upStep === 'apply') return; // this window closes now
+  if (!r.ok) toast(r.busy ? t('upBusy') : upStep === 'check' ? t('upOffline') : upStep === 'get' ? t('upFailed') : r.error);
+  upStep = null;
+  if (r.view) info.updates = r.view;
+  refresh();
+}
+setInterval(async () => { // the shell may have fetched one meanwhile
+  if (!info || !info.updates || upStep || currentPage !== 'system') return;
+  const v = await api.updateView();
+  if (v && !upStep) { info.updates = v; refresh(); }
+}, 5000);
+function updatesGroup() {
+  const title = h('b', {});
+  const sub = h('small', {});
+  const btn = h('button', { class: 'btn small', onclick: updateStep });
+  const status = h('div', { class: 'row' }, h('div', { class: 'rt' }, title, sub), btn);
+  bind(status, () => {
+    const u = info.updates;
+    const v = u.ready || (u.available && u.available.version);
+    title.textContent = u.ready ? t('upReady', v) : v ? t('available', v) : u.checked ? t('upLatest') : t('version', u.current);
+    sub.textContent = upStep === 'get' ? (upFraction >= 1 ? t('upUnpacking') : t('upGetting', percent(Math.floor(upFraction * 100))))
+      : u.ready ? (P.autoUpdate ? t('upReadySub') : t('upReadyManual')) : v ? t('upSize', Math.round(u.available.size / 1e6))
+        : u.checked ? t('upChecked', new Date(u.checked).toLocaleString(LANG, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('upNever');
+    btn.textContent = upStep === 'check' ? t('upChecking') : upStep === 'apply' ? t('upApplying') : u.ready ? t('upApply') : v ? t('upGet') : t('upCheck');
+    btn.classList.toggle('primary', !!v);
+    btn.disabled = !!upStep;
+  });
+  const newsTitle = h('b', {});
+  const list = h('ul', { class: 'news' });
+  const news = h('div', { class: 'row' }, h('div', { class: 'rt' }, newsTitle, list),
+    h('button', { class: 'btn small', onclick: () => api.updateNotes(news.dataset.version) }, t('open')));
+  bind(news, () => {
+    const u = info.updates;
+    const v = u.ready || (u.available && u.available.version);
+    const shown = v || u.current;
+    const items = ((u.available ? u.available.notes : u.news) || {})[LANG] || [];
+    if (news.dataset.version === shown && list.childElementCount === items.length) return;
+    news.dataset.version = shown;
+    newsTitle.textContent = t('upNews', shown);
+    list.replaceChildren(...items.map((x) => h('li', {}, x)));
+  });
+  return group(t('updates'), null, status, news, switchRow({ title: t('autoUpdate'), sub: t('autoUpdateSub'), key: 'autoUpdate' }));
 }
 
 // Windows' own switch turns every animation off, whatever is chosen here: said only when it is so.
@@ -893,7 +949,8 @@ api.on('prefs:changed', applyPrefs);
   $('#lang-switch').append(langSegmented(true, 'mini'));
   applyPrefs(P);
   if (info.setupMode && !info.uninstallRequested) startWizard();
-  else enterSettings(info.uninstallRequested ? 'system' : 'appearance');
+  else enterSettings(info.uninstallRequested || info.justUpdated ? 'system' : 'appearance');
+  if (info.justUpdated) toast(t('upDone', info.version));
   await frame();
   $('#app').classList.remove('booting');
   if (info.uninstallRequested && info.installed) setTimeout(confirmUninstall, 450);

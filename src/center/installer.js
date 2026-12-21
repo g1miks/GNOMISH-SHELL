@@ -22,6 +22,7 @@ const AUMID = 'GnomishShell.Center';
 
 // ---------------------------------------------------------------- language (English or Russian)
 const { lang } = require('../i18n'); // the choice in prefs.json
+const { updateDir } = require('../updater');
 const TEXT = {
   ru: {
     fromInstalled: 'Установка запущена из уже установленной копии',
@@ -271,6 +272,9 @@ async function register(version, bytes) {
   }
 }
 
+// After an update (updater.js): the version shown in "Installed apps".
+const registerVersion = (version) => run('reg.exe', ['add', REG_KEY, '/v', 'DisplayVersion', '/t', 'REG_SZ', '/d', version, '/f']);
+
 // ---------------------------------------------------------------- install
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -288,6 +292,7 @@ async function install(opts, progress) {
   progress({ step: 'stop', fraction: 1 });
 
   progress({ step: 'copy', fraction: 0, detail: tx('counting', l) });
+  await fsp.rm(updateDir(p.dir), { recursive: true, force: true }).catch(() => {}); // an update that waited is not needed now
   const staging = p.dir + '.new';
   await fsp.rm(staging, { recursive: true, force: true });
   const items = await payload(staging);
@@ -404,12 +409,12 @@ async function uninstall(opts, progress) {
     // the latter must not be the install folder (it is, from the shortcut): a process sitting in
     // a folder keeps Windows from deleting it.
     process.chdir(tmp);
-    Object.assign(process.env, { GN_APP: p.dir, GN_DIRS: [p.dir, ...settingsDirs].join('|') });
+    Object.assign(process.env, { GN_APP: p.dir, GN_DIRS: [p.dir, updateDir(p.dir), ...settingsDirs].join('|') });
     const params = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${scriptFile}"`;
     if (!require('../win32').shellExecute('powershell.exe', params)) throw new Error(tx('removeFail'));
   } else {
     await killUnder(p.dir);
-    await fsp.rm(p.dir, { recursive: true, force: true });
+    for (const d of [p.dir, updateDir(p.dir)]) await fsp.rm(d, { recursive: true, force: true });
     for (const d of settingsDirs) if (d !== app.getPath('userData')) await fsp.rm(d, { recursive: true, force: true }).catch(() => {});
   }
   progress({ step: 'files', fraction: 1 });
@@ -418,5 +423,5 @@ async function uninstall(opts, progress) {
 
 module.exports = {
   SANDBOX, AUMID, paths, installed, runningInstalled, sourceVersion, shellRunning, stopShells, launchShell,
-  autostartEnabled, setAutostart, desktopShortcut, install, uninstall,
+  autostartEnabled, setAutostart, desktopShortcut, install, uninstall, registerVersion,
 };

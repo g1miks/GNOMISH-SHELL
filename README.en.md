@@ -39,7 +39,8 @@ Requires 64-bit Windows 11 (x64). Windows 10 and ARM have not been tested.
 
 - The shell runs on top of Windows and does not change system files. It hides the taskbar and brings it back on exit; if the shell crashes, a separate process does that.
 - To open the overview with the Win key, the shell installs a system-wide keyboard hook. Key presses are not stored anywhere. The code is in [`src/keyhook-worker.js`](src/keyhook-worker.js). Antivirus or anti-cheat software may object to it.
-- The shell's own code makes no internet requests. Settings and the log stay on your computer, in `%APPDATA%\gnomish-shell`.
+- Once a day the installed shell asks GitHub whether there is a new version and downloads it by itself: in the background and never during a game. It is installed the next time the shell starts, and if it does not work, the previous version comes back. Every update is signed with the author's key; nobody else's is installed. To switch it off: Gnomish Center → System → Update automatically.
+- The shell's own code makes no other internet requests and sends nothing about you or your computer. Settings and the log stay on your computer, in `%APPDATA%\gnomish-shell`.
 - It is built on Electron, so it takes about 300 MB on disk.
 
 ## Build from source

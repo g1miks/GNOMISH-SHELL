@@ -14,6 +14,8 @@
     headphones: S('<path d="M2.4 10.2V8a5.6 5.6 0 0 1 11.2 0v2.2"/>').replace('</svg>', '<rect x="1.6" y="9" width="3.4" height="5.2" rx="1.4" fill="currentColor"/><rect x="11" y="9" width="3.4" height="5.2" rx="1.4" fill="currentColor"/></svg>'),
     palette: S('<path d="M8 1.7a6.3 6.3 0 1 0 0 12.6c1.1 0 1.5-.8 1.2-1.6-.4-1.1.2-2 1.4-2h1.6c1.2 0 2.1-.9 2.1-2.4C14.3 4.5 11.5 1.7 8 1.7z"/>').replace('</svg>', '<g fill="currentColor" stroke="none"><circle cx="4.9" cy="8.2" r="1.05"/><circle cx="6.5" cy="5.1" r="1.05"/><circle cx="9.9" cy="5" r="1.05"/></g></svg>'),
     mic: S('<rect x="5.6" y="1.4" width="4.8" height="8" rx="2.4" fill="currentColor"/><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.2"/>'),
+    // The bar's own: the capsule fills from below with the sound (.fill is moved by topbar.js).
+    micLive: S('<clipPath id="mic-capsule"><rect x="4.8" y="0.6" width="6.4" height="9.6" rx="3.2"/></clipPath><g clip-path="url(#mic-capsule)" fill="currentColor" stroke="none"><rect x="4.8" y="0.6" width="6.4" height="9.6" opacity=".35"/><rect class="fill" x="4.8" y="0.6" width="6.4" height="9.6"/></g><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.2"/>'),
     micOff: S('<g opacity=".55"><rect x="5.6" y="1.4" width="4.8" height="8" rx="2.4" fill="currentColor"/><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.2"/></g><path d="m2.2 2.2 11.6 11.6"/>'),
     mouse: S('<rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M8 4.4v2.4"/>'),
     bolt: F('<path d="M9.2 1.2 3.4 9h3.8l-.6 5.8L12.6 7H8.6z"/>'),
@@ -51,6 +53,7 @@
     stop: F('<rect x="3.5" y="3.5" width="9" height="9" rx="2"/>'),
     check: S('<path d="m3 8.4 3.2 3.2L13 4.8" stroke-width="1.9"/>'),
     folder: S('<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.2l1.4 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>'),
+    updated: S('<path d="m3.4 8.6 3.1 3.1 6.1-7"/>'),
     alert: S('<path d="M8 1.8 14.6 13.6H1.4z"/><path d="M8 6.4v3.2"/>').replace('</svg>', '<circle cx="8" cy="11.6" r=".9" fill="currentColor" stroke="none"/></svg>'),
     battery(level, charging) {
       const h = Math.max(1, Math.round(9 * level));

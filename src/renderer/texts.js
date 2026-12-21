@@ -17,6 +17,9 @@
     page: (n) => 'Page ' + n,
     open: 'Open', newWindow: 'New window', pin: 'Pin to dock', unpin: 'Unpin from dock', hideApp: 'Hide from the app list',
     close: 'Close', closeAll: (n) => `Close ${n} windows`,
+    updated: (v) => 'Updated to version ' + v, updatedText: 'What is new: Gnomish Center → System',
+    updateFailed: (v) => 'Version ' + v + ' did not start', updateFailedWhy: 'The previous version is back',
+    endTask: 'End task', endTaskFailed: (name) => 'Could not end ' + name, endTaskWhy: 'Windows did not allow it: the app runs as administrator or is protected',
 
     // calendar, player, notifications
     prevMonth: 'Previous month', nextMonth: 'Next month', prevTrack: 'Previous track', nextTrack: 'Next track', play: 'Play', pause: 'Pause',
@@ -60,6 +63,9 @@
     page: (n) => 'Страница ' + n,
     open: 'Открыть', newWindow: 'Новое окно', pin: 'Закрепить на панели', unpin: 'Открепить от панели', hideApp: 'Скрыть из списка приложений',
     close: 'Закрыть', closeAll: (n) => `Закрыть все окна (${n})`,
+    updated: (v) => 'Обновлено до версии ' + v, updatedText: 'Что нового: Gnomish Центр → «Система»',
+    updateFailed: (v) => 'Версия ' + v + ' не запустилась', updateFailedWhy: 'Возвращена прежняя версия',
+    endTask: 'Завершить задачу', endTaskFailed: (name) => 'Не удалось завершить: ' + name, endTaskWhy: 'Windows не разрешила: приложение запущено от администратора или защищено',
 
     prevMonth: 'Предыдущий месяц', nextMonth: 'Следующий месяц', prevTrack: 'Предыдущий трек', nextTrack: 'Следующий трек', play: 'Воспроизвести', pause: 'Пауза',
     noNotifications: 'Нет уведомлений', noNotifAccess: 'Нет доступа к уведомлениям (Параметры → Конфиденциальность → Уведомления)',

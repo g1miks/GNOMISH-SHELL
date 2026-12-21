@@ -229,6 +229,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
   display: grid; place-items: center;
   transition: background-color 120ms var(--ease);
 }
+.dash-item.menu-open { background: rgba(255, 255, 255, 0.14); }
 .dash-item.appear { animation: dashIn 360ms var(--ease-out) backwards; }
 /* Hover, as in macOS: the icon under the cursor swells and its neighbours follow in a wave,
    pushing the icons beside them aside while the dock widens to fit. overview.js drives it with a
@@ -270,13 +271,15 @@ body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
 
 /* ------------------------------------------------------------ context menu */
 #ctxmenu {
-  position: fixed; min-width: 210px; padding: 6px; border-radius: 12px;
+  position: fixed; min-width: 210px; max-width: 380px; padding: 6px; border-radius: 12px;
   background: var(--menu-bg); border: 1px solid var(--menu-border);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); z-index: 30;
   animation: menuIn 160ms var(--ease-out);
 }
-#ctxmenu button { display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 8px; transition: background-color 100ms var(--ease); }
+#ctxmenu button { display: block; width: 100%; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 8px 12px; border-radius: 8px; transition: background-color 100ms var(--ease); }
 #ctxmenu button:hover { background: var(--item-hover); }
+#ctxmenu button.danger { color: #ff7b63; }
+#ctxmenu button.danger:hover { background: color-mix(in srgb, var(--destructive) 28%, transparent); color: #fff; }
 #ctxmenu .sep { height: 1px; background: var(--menu-border); margin: 4px 6px; }
 #ctxmenu .head { padding: 6px 12px 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
 
@@ -303,5 +306,5 @@ body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #a
 @keyframes appIn { from { opacity: 0; transform: translateY(26px) scale(0.86); } }
 @keyframes resultIn { from { opacity: 0; transform: translateY(10px) scale(0.92); } }
 @keyframes dashIn { from { opacity: 0; transform: scale(0.4); } 60% { transform: scale(1.08); } }
-@keyframes menuIn { from { opacity: 0; transform: scale(0.94); } }
+@keyframes menuIn { from { opacity: 0; transform: scale(0.88); } }
 @keyframes launchOut { to { opacity: 0; transform: scale(1.7); } }

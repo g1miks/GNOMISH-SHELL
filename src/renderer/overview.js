@@ -356,6 +356,13 @@ async function closeWin(hwnd) {
   renderDash();
 }
 
+async function endTask(wins, name) {
+  for (const w of wins) winEl(w.hwnd)?.classList.add('closing-win');
+  state.windows = await api.endTask(wins.map((w) => w.hwnd), name);
+  renderWindows();
+  renderDash();
+}
+
 // ================================================================ dragging previews
 // A preview can be picked up: it shrinks a little and follows the pointer (with a short easing, so
 // it glides rather than jitters), the others glide aside to make room as it passes over them, and
@@ -544,7 +551,8 @@ function renderDash() {
       if (e.app) { launchEffect(b); api.launchApp(e.app.id); }
     });
     b.addEventListener('auxclick', (ev) => { if (ev.button === 1 && e.app) api.launchApp(e.app.id); });
-    b.addEventListener('contextmenu', (ev) => { ev.preventDefault(); hideTooltip(); appMenu(ev, e.app, e.wins, e.name); });
+    b.addEventListener('contextmenu', (ev) => { ev.preventDefault(); appMenu(ev, e.app, e.wins, e.name, b); });
+    b.addEventListener('mousedown', (ev) => ev.preventDefault()); // the search keeps the focus, no ring stays on the icon
     b.addEventListener('mouseenter', () => showTooltip(b, e.name));
     b.addEventListener('mouseleave', hideTooltip);
     cont.appendChild(b);
@@ -562,6 +570,7 @@ function launchEffect(el) {
 }
 
 function showTooltip(anchor, text) {
+  if (!$('#ctxmenu').hidden) return; // it would lie over the menu
   const t = $('#tooltip');
   const r = anchor.getBoundingClientRect();
   const pushed = parseFloat(anchor.style.getPropertyValue('--shift')) || 0; // dock wave: icon is displaced
@@ -834,7 +843,8 @@ addEventListener('keydown', (e) => {
 });
 
 // ================================================================ context menu
-function appMenu(ev, app, wins, name) {
+// icon: the dock's icon it was asked from; without one the menu opens at the pointer.
+function appMenu(ev, app, wins, name, icon) {
   const items = [{ head: name }];
   for (const w of wins.slice(0, 8)) items.push({ label: w.title.length > 48 ? w.title.slice(0, 47) + '…' : w.title, run: () => api.activateWindow(w.hwnd) });
   if (wins.length) items.push('sep');
@@ -852,28 +862,54 @@ function appMenu(ev, app, wins, name) {
   }
   if (wins.length) items.push({ label: wins.length > 1 ? tr('closeAll', wins.length) : tr('close'), run: () => wins.forEach((w) => closeWin(w.hwnd)) });
   if (app && !app.id.startsWith('builtin:')) items.push({ label: tr('hideApp'), run: () => api.hideApp(app.id) });
-  openMenu(ev.clientX, ev.clientY, items);
+  // Closing asks the program, which may stay (in the tray, or with a question); this ends it.
+  const ends = wins.filter((w) => w.canEnd);
+  if (ends.length) items.push('sep', { label: tr('endTask'), danger: true, run: () => endTask(ends, name) });
+  openMenu(ev.clientX, ev.clientY, items, icon);
 }
 
-function openMenu(x, y, items) {
+function openMenu(x, y, items, icon) {
   const m = $('#ctxmenu');
+  closeMenu();
+  hideTooltip();
   m.textContent = '';
   for (const it of items) {
     if (it === 'sep') { const s = document.createElement('div'); s.className = 'sep'; m.appendChild(s); continue; }
     if (it.head) { const h = document.createElement('div'); h.className = 'head'; h.textContent = it.head; m.appendChild(h); continue; }
     const b = document.createElement('button');
     b.textContent = it.label;
+    if (it.danger) b.className = 'danger';
+    b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', () => { closeMenu(); it.run(); });
     m.appendChild(b);
   }
   m.hidden = false;
-  const r = m.getBoundingClientRect();
-  const above = y > innerHeight - 160;
-  m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
-  m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8) - (above ? r.height : 0)) + 'px';
-  m.style.transformOrigin = above ? 'left bottom' : 'left top'; // grows out of the click point
+  // Its layout size: the rectangle on screen is still small at the start of the opening animation.
+  const w = m.offsetWidth, h = m.offsetHeight;
+  const within = (v, size, room) => Math.max(8, Math.min(v, room - size - 8));
+  let left, top, fromX, fromY;
+  if (icon) {
+    // Over the middle of its icon (where it rests: the wave pushes it aside), just above the dock.
+    const r = icon.getBoundingClientRect();
+    fromX = r.left + r.width / 2 - (parseFloat(icon.style.getPropertyValue('--shift')) || 0);
+    fromY = dock.getBoundingClientRect().top;
+    left = within(fromX - w / 2, w, innerWidth);
+    top = Math.max(8, fromY - h - 10);
+    icon.classList.add('menu-open');
+  } else {
+    fromX = x;
+    fromY = y;
+    left = within(x, w, innerWidth);
+    top = within(y + h + 8 > innerHeight ? y - h : y, h, innerHeight); // upwards where there is no room below
+  }
+  m.style.left = Math.round(left) + 'px';
+  m.style.top = Math.round(top) + 'px';
+  m.style.transformOrigin = `${Math.round(fromX - left)}px ${Math.round(fromY - top)}px`; // grows out of the icon or the click
 }
-function closeMenu() { $('#ctxmenu').hidden = true; }
+function closeMenu() {
+  $('#ctxmenu').hidden = true;
+  document.querySelector('.dash-item.menu-open')?.classList.remove('menu-open');
+}
 addEventListener('mousedown', (e) => { if (!$('#ctxmenu').hidden && !e.target.closest('#ctxmenu')) closeMenu(); }, true);
 
 // ================================================================ clicks on empty space
@@ -1015,7 +1051,7 @@ function drawLiveFrame() {
   // around it instead (a tiny copy of the surroundings, stretched back), until the pointer moves away.
   else smudgeCursor(cursorBox(s));
   canvasHasPicture = true;
-  wpCanvas.classList.add('ready');
+  wallpaperArrived();
 }
 // Where a wallpaper of iw×ih lies on this page, in window CSS pixels. The desktop (Wallpaper Engine,
 // or Windows in "fill" mode) covers the whole monitor, top bar strip included, while this window
@@ -1037,11 +1073,25 @@ function drawWallpaperFrame() {
   const s = wpCanvas.width / innerWidth; // canvas pixels per window CSS pixel
   const r = wallpaperRect(vw, vh);
   wpCtx.drawImage(wpVideo, r.x * s, r.y * s, r.w * s, r.h * s);
-  wpCanvas.classList.add('ready');
+  wallpaperArrived();
 }
 // The still picture (shown until the video has a frame, or the Windows wallpaper), the same way.
 // #wallpaper is laid out at the card's resting size, a fraction of the window.
 let wpStill = null; // natural size of the still picture
+let nextStill = null; // { url, size }: that of a new wallpaper which has no frame yet
+function setStill({ url, size }) {
+  nextStill = null;
+  wpStill = size;
+  $('#wallpaper').style.backgroundImage = url ? `url("${url.replace(/"/g, '%22')}")` : '';
+  layoutStill();
+}
+// The canvas has a frame of the present wallpaper: it fades in over what was shown until now.
+let onArrival = null;
+function wallpaperArrived() {
+  wpCanvas.classList.add('ready');
+  if (nextStill) { const next = nextStill; setTimeout(() => { if (nextStill === next) setStill(next); }, 320); } // under the canvas, once that has faded in
+  if (onArrival) onArrival();
+}
 function layoutStill() {
   const el = $('#wallpaper');
   if (!wpStill || !geom) { el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; return; }
@@ -1059,6 +1109,7 @@ function wpFrame() {
   wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
 }
 wpVideo.addEventListener('loadeddata', () => { sizeWallpaperCanvas(); drawWallpaperFrame(); });
+wpVideo.addEventListener('error', () => { if (nextStill) { wpCanvas.classList.remove('ready'); setStill(nextStill); } }); // a format that cannot be played
 wpVideo.addEventListener('playing', () => {
   if (wpFrameHandle) wpVideo.cancelVideoFrameCallback(wpFrameHandle);
   wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
@@ -1072,16 +1123,19 @@ function refreshWallpaper() {
     const key = w.kind + '|' + w.url;
     if (key === wallpaperKey) return;
     const still = w.kind === 'video' ? w.poster : w.kind === 'live' ? null : w.url;
-    wpStill = null;
+    let size = null;
     if (still) {
       const img = new Image();
       img.src = still;
       await img.decode().catch(() => {});
-      if (img.naturalWidth) wpStill = { w: img.naturalWidth, h: img.naturalHeight };
+      if (img.naturalWidth) size = { w: img.naturalWidth, h: img.naturalHeight };
     }
-    $('#wallpaper').style.backgroundImage = still ? `url("${still.replace(/"/g, '%22')}")` : '';
-    layoutStill();
-    wpCanvas.classList.remove('ready');
+    // Changed while the overview is open: loading a video would hold the flight, so it lands first.
+    if (wallpaperUrl && state.open) await new Promise((r) => setTimeout(r, 420));
+    // What is shown stays until the new video or scene has its first frame, and then turns into it: no small
+    // preview picture, and no grey card, in between.
+    if (w.kind === 'image' || !wallpaperUrl) { wpCanvas.classList.remove('ready'); setStill({ url: still, size }); }
+    else nextStill = { url: still, size };
     canvasHasPicture = false;
     stopLive();
     wpLive = w.kind === 'live';
@@ -1090,7 +1144,7 @@ function refreshWallpaper() {
     wallpaperKey = key;
     wallpaperUrl = w.url;
     if (state.open) wallpaperPlay();
-    else if (wpLive && !document.documentElement.classList.contains('asleep')) startLive(true);
+    else if (!wpLive) sleepSoon(); // closed meanwhile: its video is let go like any other
   })().finally(() => { wallpaperLoading = null; });
   return wallpaperLoading;
 }
@@ -1145,8 +1199,21 @@ function sleepSoon() { // after the closing animation
     document.documentElement.classList.add('asleep');
   }, 700);
 }
-refreshWallpaper();
-const upTo =(p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+const upTo = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+// While the overview is closed: the wallpaper is found and its first frame put on the canvas, so the next
+// opening has it at once; then the page sleeps. At the start, and when Wallpaper Engine starts or ends.
+async function prepareWallpaper() {
+  if (state.open) return refreshWallpaper();
+  wake();
+  const frame = new Promise((r) => { onArrival = r; });
+  await refreshWallpaper();
+  if (!state.open && wpLive) { canvasHasPicture = false; startLive(true); } // a picture of how it looks now
+  if (wpLive || nextStill || (wpVideo.getAttribute('src') && !wpCanvas.classList.contains('ready'))) await upTo(frame, 10000);
+  onArrival = null;
+  if (!state.open) sleepSoon();
+}
+prepareWallpaper();
+api.on('wallpaper:changed', prepareWallpaper);
 
 api.on('overview:open', async ({ windows, mode, thumbs, token, resume, place }) => {
   state.open = true;

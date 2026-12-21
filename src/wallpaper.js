@@ -110,4 +110,18 @@ async function current() {
   return p && exists(p) ? { kind: 'image', url: url(p), poster: null } : null;
 }
 
-module.exports = { current };
+// changed() when Wallpaper Engine has started or ended. At sign-in it comes up several seconds after the
+// shell, which until then sees only the Windows wallpaper. Only the list of processes is looked at.
+const SOON_MS = 2000, LATER_MS = 30000, SIGN_IN_MS = 3 * 60000;
+function watch(changed) {
+  const t0 = Date.now();
+  let was = weRunning();
+  const look = () => {
+    const is = weRunning();
+    if (is !== was) { was = is; changed(is); }
+    setTimeout(look, !is && Date.now() - t0 < SIGN_IN_MS ? SOON_MS : LATER_MS).unref();
+  };
+  setTimeout(look, SOON_MS).unref();
+}
+
+module.exports = { current, watch };

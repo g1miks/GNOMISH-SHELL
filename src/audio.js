@@ -11,6 +11,8 @@ let watching = false;
 let seq = 0;
 let onMic = () => {};
 let onVol = () => {};
+let onLevel = () => {};
+let metering = false;
 let vol;                  // undefined: not known yet; null: no device; { on }
 let lookTimer = null;
 let restartIn = 2000;
@@ -23,18 +25,21 @@ function start() {
   w.on('message', (m) => {
     if (m.error) { log('audio worker:', m.error); return; }
     if (m.mic) { mic = m.mic; restartIn = 2000; onMic(mic); return; }
+    if ('level' in m) { onLevel(m.level); return; }
     if ('vol' in m) { vol = m.vol; onVol(vol); return; }
     settle(m.id, m.result);
   });
   w.on('error', (e) => log('audio worker failed:', (e && e.stack) || String(e)));
   w.on('exit', () => {
     if (worker === w) worker = null; // started again by the next request
+    onLevel(null);
     for (const id of [...pending.keys()]) settle(id, null);
     if (!watching) return; // stopped
     // Ended by itself: the bar would show the microphone as it was then, for good.
     setTimeout(() => { if (watching) start(); }, restartIn).unref();
     restartIn = Math.min(restartIn * 2, 10 * 60000);
   });
+  w.postMessage({ meter: metering });
   if (watching) w.postMessage({ watch: true });
 }
 function settle(id, result) {
@@ -55,7 +60,13 @@ function call(cmd, ...args) {
 }
 
 // onMic({ available, muted, users }) and onVol(null | { on }) whenever that changes, while watched.
-function init(listener, logFn, volListener) { onMic = listener; log = logFn; onVol = volListener; watch(true); }
+// onLevel(0..1), many times a second while a program listens and meter(true) is set; null: not measured.
+function init(listener, logFn, volListener, levelListener) { onMic = listener; log = logFn; onVol = volListener; onLevel = levelListener; watch(true); }
+function meter(on) {
+  if (on === metering) return;
+  metering = on;
+  if (worker) worker.postMessage({ meter: on });
+}
 // The shell itself has just changed the volume: the bar follows without waiting for the next look.
 function lookSoon() {
   if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = null; if (worker && watching) worker.postMessage({ look: true }); }, 60);
@@ -69,7 +80,7 @@ function watch(on) {
 function stop() { watching = false; if (worker) worker.postMessage('stop'); }
 
 module.exports = {
-  init, watch, stop, lookSoon,
+  init, watch, stop, lookSoon, meter,
   vol: () => vol,
   mic: () => mic,
   micState: () => call('micState'),
