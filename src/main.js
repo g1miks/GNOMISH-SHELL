@@ -11,6 +11,7 @@ const wallpaper = require('./wallpaper');
 const volume = require('./volume');
 const audio = require('./audio');
 const network = require('./network');
+const wifi = require('./wifi');
 const battery = require('./battery');
 const notice = require('./notice');
 const processes = require('./processes');
@@ -1340,7 +1341,7 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   popover.setBounds({ x, y: b.y + BAR_H, width, height });
   const ready = rendererReady();
   mediaShown = kind === 'calendar' ? mediaText(mediaState) : '';
-  popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: volume.getVolume(), media: kind === 'calendar' ? mediaState : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
+  popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: volume.getVolume(), wifi: kind === 'quick' && network.hasWifi(), media: kind === 'calendar' ? mediaState : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
   await ready.promise;
   if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
   popover.show();
@@ -1461,6 +1462,23 @@ ipcMain.handle('favorites:set', (_e, ids) => {
 
 // How the internet is reached (cable / Wi-Fi / none), for the top bar's network icon.
 ipcMain.handle('net:get', () => network.connection());
+// Wi-Fi in quick settings (wifi.js). Asked for the list of networks the first time, Windows may put a question
+// about location: only when the user opens that list, not for the name on the button.
+ipcMain.handle('wifi:state', async (_e, o) => {
+  const list = !!(o && o.list) || !!settings.wifiSeen;
+  const s = await wifi.state({ list, scan: !!(o && o.scan) });
+  if (s && s.networks && !settings.wifiSeen) { settings.wifiSeen = true; saveSettings(); }
+  if (s && s.denied && settings.wifiSeen) { settings.wifiSeen = false; saveSettings(); }
+  return s;
+});
+ipcMain.handle('wifi:join', async (_e, id, password) => {
+  const r = await wifi.join(id, password);
+  slog('wifi join: ' + (r && r.ok ? 'ok' : 'failed'));
+  return r;
+});
+ipcMain.handle('wifi:leave', () => wifi.leave());
+ipcMain.handle('wifi:forget', (_e, id) => wifi.forget(id));
+ipcMain.handle('wifi:radio', (_e, on) => wifi.radio(on));
 
 // Charge of the wireless mouse and headset, left of the top bar's status icons. Running low is said once, on
 // the monitor the user is at, over a game too: the bar with its red number is not seen there.
@@ -1703,6 +1721,8 @@ ipcMain.handle('system:action', async (_e, action) => {
       await hideOverview({ restore: false });
       return win32.shellExecute(process.execPath, (process.defaultApp ? `"${app.getAppPath()}" ` : '') + '--center', true);
     }
+    case 'wifi-settings': closePopover({ restore: false }); return shell.openExternal('ms-settings:network-wifi');
+    case 'location-settings': closePopover({ restore: false }); return shell.openExternal('ms-settings:privacy-location');
     case 'lock': closePopover({ restore: false }); return win32.lockWorkStation();
     case 'sleep': closePopover({ restore: false }); return run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
     case 'restart': return run('shutdown.exe', ['/r', '/t', '0']);
@@ -1894,6 +1914,7 @@ function cleanup() {
   volume.release();
   battery.stop();
   audio.stop();
+  wifi.stop();
   watchMedia(false);
   media.stop();
   notifications.stop();
@@ -2018,6 +2039,7 @@ app.whenReady().then(async () => {
     createPopover();
     setTimeout(syncDesktops, 1500);
     setTimeout(() => { if (!quitting && prefsNow.altTab) switcher.prepare(); }, 2500); // the first Alt+Tab is as quick as the rest
+    wifi.init(slog);
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
     syncMicLevel(prefsNow);

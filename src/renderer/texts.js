@@ -43,6 +43,13 @@
     appsWillClose: 'All open apps will be closed.', willSignOut: 'You will be signed out of Windows.',
     restart: 'Restart', shutdown: 'Shut down', logout: 'Sign out',
 
+    // Wi-Fi in quick settings
+    battery: 'Battery', wifiOff: 'Off', wifiNot: 'Not connected', wifiOn: 'Connected', wifiJoining: 'Connecting…', wifiSaved: 'Saved', wifiOpen: 'Open network',
+    wifiSwitch: 'Turn Wi-Fi on or off', wifiLooking: 'Looking for networks…', wifiIsOff: 'Wi-Fi is off', wifiNothing: 'Wi-Fi does not answer', wifiSettings: 'Wi-Fi settings', back: 'Back',
+    wifiDenied: 'Windows shows networks to apps only while location is on.', wifiAllow: 'Open location settings',
+    wifiPassword: 'Password', wifiShow: 'Show the password', wifiJoin: 'Connect', wifiLeave: 'Disconnect', wifiForget: 'Forget',
+    wifiWrong: 'Check the password and try again', wifiFailed: 'Could not connect', wifiByWindows: 'Needs Windows settings',
+
     // from the main process
     mouseLow: (level) => `Mouse battery is low: ${level}%`, headsetLow: (level) => `Headset battery is low: ${level}%`, timeToCharge: (name) => name + ' — time to charge it',
     unnamedMouse: 'Wireless mouse', unnamedHeadset: 'Wireless headset',
@@ -88,6 +95,12 @@
     restartAsk: 'Перезапустить компьютер?', shutdownAsk: 'Выключить компьютер?', logoutAsk: 'Завершить сеанс?',
     appsWillClose: 'Все открытые приложения будут закрыты.', willSignOut: 'Вы выйдете из учётной записи Windows.',
     restart: 'Перезапустить', shutdown: 'Выключить', logout: 'Завершить сеанс',
+
+    battery: 'Аккумулятор', wifiOff: 'Выключен', wifiNot: 'Не подключено', wifiOn: 'Подключено', wifiJoining: 'Подключение…', wifiSaved: 'Сохранена', wifiOpen: 'Открытая сеть',
+    wifiSwitch: 'Включить или выключить Wi-Fi', wifiLooking: 'Поиск сетей…', wifiIsOff: 'Wi-Fi выключен', wifiNothing: 'Wi-Fi не отвечает', wifiSettings: 'Параметры Wi-Fi', back: 'Назад',
+    wifiDenied: 'Windows показывает сети приложениям, только когда включено местоположение.', wifiAllow: 'Открыть параметры местоположения',
+    wifiPassword: 'Пароль', wifiShow: 'Показать пароль', wifiJoin: 'Подключиться', wifiLeave: 'Отключиться', wifiForget: 'Забыть',
+    wifiWrong: 'Проверьте пароль и попробуйте снова', wifiFailed: 'Не удалось подключиться', wifiByWindows: 'Нужны параметры Windows',
 
     mouseLow: (level) => `Мышь разряжается: ${level} %`, headsetLow: (level) => `Наушники разряжаются: ${level} %`, timeToCharge: (name) => name + ' — пора поставить на зарядку',
     unnamedMouse: 'Беспроводная мышь', unnamedHeadset: 'Беспроводные наушники',

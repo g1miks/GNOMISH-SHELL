@@ -6,6 +6,8 @@ const koffi = require('koffi');
 
 const iphlpapi = koffi.load('iphlpapi.dll');
 const GetBestInterface = iphlpapi.func('uint32 __stdcall GetBestInterface(uint32 destAddr, _Out_ uint32 *ifIndex)');
+const GetIfTable2 = iphlpapi.func('uint32 __stdcall GetIfTable2(_Out_ void **table)');
+const FreeMibTable = iphlpapi.func('void __stdcall FreeMibTable(void *table)');
 const GetIfEntry2 = iphlpapi.func('uint32 __stdcall GetIfEntry2(void *row)');
 
 // MIB_IF_ROW2 (x64): InterfaceIndex at 8; Description (257 UTF-16 chars) at 542; Type at 1128;
@@ -15,6 +17,7 @@ const OFF = { index: 8, description: 542, type: 1128, oper: 1156 };
 const IF_TYPE_ETHERNET = 6;      // IF_TYPE_ETHERNET_CSMACD
 const IF_TYPE_WIFI = 71;         // IF_TYPE_IEEE80211
 const OPER_UP = 1;
+const OPER_NOT_PRESENT = 6;
 
 // -> { kind: 'ethernet' | 'wifi' | 'other' | 'none', name }
 function connection() {
@@ -33,4 +36,22 @@ function connection() {
   }
 }
 
-module.exports = { connection };
+// Is there a Wi-Fi adapter, connected or not? (Whether Quick settings has something to show at all.)
+function hasWifi() {
+  const p = [null];
+  try {
+    if (GetIfTable2(p) !== 0) return false;
+    const n = koffi.decode(p[0], 'uint32'); // MIB_IF_TABLE2: the rows begin at 8
+    for (let i = 0; i < n; i++) {
+      const row = 8 + i * ROW_SIZE;
+      if (koffi.decode(p[0], row + OFF.type, 'uint32') === IF_TYPE_WIFI && koffi.decode(p[0], row + OFF.oper, 'uint32') !== OPER_NOT_PRESENT) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (p[0]) FreeMibTable(p[0]);
+  }
+}
+
+module.exports = { connection, hasWifi };

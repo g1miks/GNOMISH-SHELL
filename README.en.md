@@ -31,6 +31,7 @@ Requires 64-bit Windows 11 (x64). Windows 10 and ARM have not been tested.
 - **Sound:** the volume of each program, and the choice of speakers, headphones and microphone.
 - **Gnomish Center:** colours, clock, bar icons, dock, Win key, start at sign-in.
 - A bar on every monitor; it hides under full-screen games and videos.
+- Wi-Fi in quick settings: pick a network and join it.
 - Screen recording with sound: a button in the menu or Ctrl+Shift+Alt+R.
 - Live Wallpaper Engine wallpapers in the overview.
 - Battery level of a wireless mouse and headset, asked from the receiver itself: many models of Logitech, Razer, SteelSeries, HyperX, Corsair, ASUS ROG, VXE, ATK, VGN, Pulsar, Glorious, MCHOSE, JBL, Sony INZONE, Jabra and others, and Bluetooth devices whose level Windows knows.

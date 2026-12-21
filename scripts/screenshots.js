@@ -90,7 +90,10 @@ const notes = { access: 'allowed', items: [
 const mic = { available: true, muted: false, users: [] };
 let look = { ...prefs.DEFAULTS, clockWeekday: true };
 const devices = [{ id: 'a', name: 'Headphones', detail: 'Wireless', kind: 'headphones', current: true }, { id: 'b', name: 'Speakers', detail: '', kind: 'speakers', current: false }];
+const wifiNet = (id, name, signal, o) => ({ id, name, signal, secured: true, kind: 'password', connected: false, saved: false, ...o });
+const wifi = { on: true, state: 'connected', name: 'Home', denied: false, joining: null, networks: [wifiNet('1', 'Home', 92, { connected: true, saved: true }), wifiNet('2', 'Office', 55, { saved: true }), wifiNet('3', 'Neighbours', 78), wifiNet('4', 'Coffee shop', 48, { kind: 'open', secured: false }), wifiNet('5', 'Library', 20)] };
 const ANSWERS = {
+  'wifi:state': () => wifi,
   'prefs:get': () => prefs.forPage(look), 'prefs:set': (_e, p) => { look = { ...look, ...p }; return prefs.forPage(look); },
   'apps:list': () => APPS.map(({ icon: _i, ...a }) => a), 'apps:icon': (_e, id) => iconOf(id), 'favorites:get': () => ['browser', 'files', 'code', 'music', 'mail', 'notes', 'terminal'],
   'wallpaper:get': () => ({ kind: 'image', url: svgUrl(WALL), poster: null }), 'net:get': () => ({ kind: 'wifi', name: 'Network' }), 'volume:get': () => ({ on: true }), 'mic:get': () => mic, 'mic:devices': () => ({ devices: [], mic }),
@@ -162,7 +165,7 @@ async function main() {
 
   const menu = await page(R('popover.html'), 640, 700, 'src/preload.js');
   const open = async (kind) => {
-    menu.webContents.send('popover:show', { kind, taskbarHidden: true, darkStyle: true, focusOnHover: false, volume: { level: 0.62, muted: false }, media: { ...media, updated: Date.now() }, notifications: notes, token: 1 });
+    menu.webContents.send('popover:show', { kind, wifi: true, taskbarHidden: true, darkStyle: true, focusOnHover: false, volume: { level: 0.62, muted: false }, media: { ...media, updated: Date.now() }, notifications: notes, token: 1 });
     const card = kind === 'calendar' ? '#calendar-panel' : '#quick-panel';
     await until(menu, `!document.querySelector('${card}').hidden`);
     menu.webContents.send('popover:shown');
@@ -182,6 +185,11 @@ async function main() {
   await size(menu, 400, 700);
   await open('quick');
   await menuPicture('quick-settings', 400, 360, false);
+  await js(menu, `document.querySelector('#t-wifi').click()`);
+  await until(menu, `!document.querySelector('#wifi-menu').hidden && document.querySelectorAll('.net').length === 5`, 'the networks');
+  await js(menu, 'new Promise((r) => setTimeout(r, 700))');
+  await menuPicture('wifi', 400, 470, false);
+  await js(menu, `document.querySelector('#wifi-back').click(); new Promise((r) => setTimeout(r, 500))`);
   await js(menu, `document.querySelector('#qs-vol').click()`);
   await until(menu, `!document.querySelector('#audio-menu').hidden && document.querySelectorAll('.program img').length === 3`, 'the sound menu');
   await js(menu, 'new Promise((r) => setTimeout(r, 600))');

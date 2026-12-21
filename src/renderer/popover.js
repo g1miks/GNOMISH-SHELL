@@ -540,8 +540,13 @@ async function openTab(t) {
   if (morph) morph.end();
   setTab(t);
   tabRows().forEach((el, i) => dropIn(el, Math.min(i, 8) * 26));
+  glideHeight(start);
+}
+// The menu's contents have changed: from the height it had to the one it needs.
+function glideHeight(start) {
+  const card = $('#quick-panel');
   const target = card.offsetHeight;
-  if (reduceMotion.matches || start === target) { fitWindow(); return; }
+  if (reduceMotion.matches || start === target || !card.classList.contains('shown')) { fitWindow(); return; }
   api.resizePopover(Math.max(start, target) + 6 + 14);
   card.classList.add('morphing');
   const grow = card.animate([{ height: start + 'px' }, { height: target + 'px' }], { duration: 300, easing: GLIDE });
@@ -600,7 +605,7 @@ function changeView(from, to, apply) {
   from.classList.add('leaving-view');
   from.style.top = top + 'px';
   card.classList.add('morphing');
-  const grow = animate(card, [{ height: start + 'px' }, { height: target + 'px' }], { duration: to.id === 'audio-menu' ? 420 : 320, easing: GLIDE });
+  const grow = animate(card, [{ height: start + 'px' }, { height: target + 'px' }], { duration: to.id === 'audio-menu' || to.id === 'wifi-menu' ? 420 : 320, easing: GLIDE });
   const fade = animate(from, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 90, easing: 'ease-out', fill: 'forwards' });
   const now = morph = { grow, end() {
     if (morph !== now) return;
@@ -624,6 +629,234 @@ function renderToggles() {
   $('#t-hover').classList.toggle('on', state.focusOnHover);
   $('#t-hover .s').textContent = tr(state.focusOnHover ? 'on' : 'off');
 }
+
+// ---- Wi-Fi: a button with the network in use, there only with an adapter; it opens the networks in reach.
+// A click joins one that is open or saved; the others ask for their password in place.
+let net = null;          // the last answer: { on, state, name, networks, denied, joining }
+let netTimer = null;
+let netTurn = 0;
+let netOpen = null;      // the id whose buttons or password field are unfolded
+let netJoining = null;   // being joined from here
+let netFailed = null;    // { id, text }
+const netRows = new Map(); // id -> { el, key, moreKey }
+$('#t-wifi .go').innerHTML = ICONS.next;
+$('#wifi-back').innerHTML = ICONS.back;
+$('#wifi-settings .i').innerHTML = ICONS.wifi;
+const barsOf = (signal) => (signal >= 67 ? 3 : signal >= 34 ? 2 : 1);
+
+function wifiOpened(there) {
+  netFailed = null;
+  $('#t-wifi').hidden = !there;
+  if (!there) return;
+  renderWifi();
+  refreshWifi();
+}
+function renderWifi() {
+  const on = !!net && net.on, joined = on && net.state === 'connected';
+  $('#t-wifi').classList.toggle('on', joined);
+  $('#t-wifi .ico').innerHTML = joined || !on ? (on ? ICONS.wifi : ICONS.wifiOff) : ICONS.wifiBars(0);
+  $('#t-wifi .s').textContent = !net ? '' : !on ? tr('wifiOff') : netJoining || net.state === 'joining' ? tr('wifiJoining') : joined ? net.name || tr('wifiOn') : tr('wifiNot');
+  $('#wifi-switch').setAttribute('aria-checked', String(!net || on));
+  if (view === 'wifi') renderNetworks();
+}
+async function refreshWifi(list = false) {
+  const turn = ++netTurn;
+  const s = await api.wifiState({ list, scan: list }).catch(() => null);
+  if (turn !== netTurn) return;
+  if (s && s.gone) { $('#t-wifi').hidden = true; if (view === 'wifi') showView('toggles'); else fitWindow(); return; } // pulled out
+  // Not asked for the networks: those known from before stay.
+  net = s ? { ...s, networks: s.networks || (list || !net ? null : net.networks) } : { on: true, state: 'idle', name: '', networks: null, broken: true };
+  renderWifi();
+}
+function watchNetworks(on) {
+  clearInterval(netTimer);
+  netTimer = on ? setInterval(() => refreshWifi(true), 1800) : null;
+}
+
+function netStatus(n) {
+  if (netFailed && netFailed.id === n.id) return netFailed.text;
+  if (netJoining === n.id || (net.joining === n.id)) return tr('wifiJoining');
+  if (n.connected) return tr('wifiOn');
+  return n.saved ? tr('wifiSaved') : n.kind === 'open' ? tr('wifiOpen') : n.kind === 'settings' ? tr('wifiByWindows') : '';
+}
+function addNetwork(n) {
+  const el = document.createElement('div');
+  el.className = 'net';
+  el.innerHTML = '<button class="item device"><span class="i"></span><span class="names"><div class="n"></div><div class="d"></div></span><span class="lock"></span><span class="mark"></span></button>';
+  el.querySelector('.n').textContent = n.name;
+  el.querySelector('.mark').innerHTML = ICONS.check;
+  el.querySelector('.item').onclick = () => pickNetwork(n.id);
+  const r = { el, key: '', n };
+  netRows.set(n.id, r);
+  return r;
+}
+function drawNetwork(r, n) {
+  r.n = n;
+  const joining = netJoining === n.id || net.joining === n.id;
+  const status = netStatus(n);
+  const key = [barsOf(n.signal), n.connected, n.secured, joining, status, netOpen === n.id].join();
+  if (key === r.key) return;
+  r.key = key;
+  r.el.classList.toggle('joining', joining);
+  r.el.classList.toggle('failed', !!netFailed && netFailed.id === n.id);
+  r.el.classList.toggle('open', netOpen === n.id);
+  r.el.querySelector('.device').classList.toggle('current', n.connected && !joining);
+  r.el.querySelector('.i').innerHTML = ICONS.wifiBars(barsOf(n.signal));
+  r.el.querySelector('.lock').innerHTML = n.secured && !n.connected && !joining ? ICONS.lock : '';
+  r.el.querySelector('.d').textContent = status;
+  r.el.querySelector('.d').hidden = !status;
+}
+// Rows keep their places while the list is open: nothing moves away under the pointer.
+function renderNetworks() {
+  const box = $('#wifi-list');
+  const start = $('#quick-panel').offsetHeight;
+  const list = (net && net.on && net.networks) || [];
+  const had = netRows.size;
+  let changed = false;
+  for (const [id, r] of netRows) {
+    if (list.some((n) => n.id === id) || (list.length && (netOpen === id || netJoining === id))) continue; // (missing from one scan while in use)
+    r.el.remove();
+    netRows.delete(id);
+    if (netOpen === id) netOpen = null;
+    changed = true;
+  }
+  for (const n of list) {
+    let r = netRows.get(n.id);
+    if (!r) {
+      r = addNetwork(n);
+      box.appendChild(r.el);
+      changed = true;
+      if (had) dropIn(r.el, 0);
+    }
+    drawNetwork(r, n);
+  }
+  const text = !net ? tr('wifiLooking') : net.broken ? tr('wifiNothing') : !net.on ? tr('wifiIsOff') : net.denied ? tr('wifiDenied') : list.length ? '' : tr('wifiLooking');
+  const note = $('#wifi-note');
+  if (note.hidden === !!text || note.firstElementChild.textContent !== text) changed = true;
+  note.hidden = !text;
+  note.firstElementChild.textContent = text;
+  note.lastElementChild.hidden = !(net && net.on && net.denied);
+  box.hidden = !list.length;
+  if (changed && view === 'wifi' && !morph) glideHeight(start);
+}
+// Anew, in Windows' order: the one in use, the saved ones, then by strength.
+function clearNetworks() {
+  netOpen = null;
+  netRows.clear();
+  $('#wifi-list').textContent = '';
+}
+
+function closeNetwork() {
+  const r = netOpen && netRows.get(netOpen);
+  netOpen = null;
+  if (!r) return;
+  const more = r.el.querySelector('.more');
+  if (more) more.remove(); // the password typed goes with it
+  drawNetwork(r, r.n);
+}
+function openNetwork(id, content) {
+  const start = $('#quick-panel').offsetHeight;
+  if (morph) morph.end();
+  closeNetwork();
+  const r = netRows.get(id);
+  netOpen = id;
+  const more = document.createElement('div');
+  more.className = 'more';
+  more.append(...content);
+  r.el.append(more);
+  drawNetwork(r, r.n);
+  animate(more, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: GLIDE });
+  glideHeight(start);
+  r.el.scrollIntoView({ block: 'nearest' });
+}
+function foldNetwork() {
+  const start = $('#quick-panel').offsetHeight;
+  if (morph) morph.end();
+  closeNetwork();
+  glideHeight(start);
+}
+function act(text, fn, go) {
+  const b = document.createElement('button');
+  b.className = go ? 'act go' : 'act';
+  b.textContent = text;
+  b.onclick = fn;
+  return b;
+}
+function pickNetwork(id) {
+  const n = netRows.get(id).n;
+  if (netJoining) return;
+  if (netOpen === id) { foldNetwork(); return; }
+  if (netFailed) { netFailed = null; for (const r of netRows.values()) drawNetwork(r, r.n); }
+  if (n.connected) {
+    openNetwork(id, [act(tr('wifiLeave'), () => networkDone(() => api.wifiLeave())), ...(n.saved ? [act(tr('wifiForget'), () => networkDone(() => api.wifiForget(id)))] : [])]);
+  } else if (n.saved || n.kind === 'open') joinNetwork(id);
+  else if (n.kind === 'password') askPassword(id);
+  else api.system('wifi-settings');
+}
+async function networkDone(fn) {
+  foldNetwork();
+  await fn();
+  refreshWifi(true);
+}
+function askPassword(id) {
+  const field = document.createElement('div');
+  field.className = 'field';
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'password', maxLength: 64, placeholder: tr('wifiPassword'), autocomplete: 'off', spellcheck: false });
+  const eye = document.createElement('button');
+  eye.innerHTML = ICONS.eye;
+  eye.setAttribute('aria-label', tr('wifiShow'));
+  eye.onclick = () => { const show = input.type === 'password'; input.type = show ? 'text' : 'password'; eye.classList.toggle('on', show); input.focus(); };
+  field.append(input, eye);
+  const send = () => { if (input.value.length >= 8) joinNetwork(id, input.value); };
+  const go = act(tr('wifiJoin'), send, true);
+  go.disabled = true;
+  input.oninput = () => { go.disabled = input.value.length < 8; };
+  input.onkeydown = (e) => { if (e.key === 'Enter') send(); };
+  openNetwork(id, [field, go]);
+  input.focus({ preventScroll: true });
+}
+async function joinNetwork(id, password) {
+  if (netJoining) return;
+  netFailed = null;
+  netJoining = id;
+  foldNetwork();
+  renderWifi();
+  const r = await api.wifiJoin(id, password).catch(() => null);
+  netJoining = null;
+  const ok = !!r && r.ok;
+  if (!ok) netFailed = { id, text: tr(r && r.password ? 'wifiWrong' : 'wifiFailed') };
+  await refreshWifi(true);
+  renderWifi();
+  if (!ok && r && r.password && view === 'wifi' && !netOpen && netRows.has(id) && $('#quick-panel').classList.contains('shown')) askPassword(id);
+}
+
+$('#t-wifi').onclick = async () => {
+  clearNetworks();
+  await Promise.race([refreshWifi(true), new Promise((r) => setTimeout(r, 250))]); // so the menu opens at its full height
+  if (view !== 'toggles') return;
+  renderNetworks();
+  showView('wifi');
+};
+function unfoldNetworks() {
+  const menu = $('#wifi-menu');
+  animate(menu, [{ opacity: 0, transform: 'translateY(-14px) scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: GLIDE });
+  [menu.querySelector('.head'), ...$('#wifi-list').children].forEach((el, i) => dropIn(el, 80 + Math.min(i, 8) * 34));
+}
+$('#wifi-back').onclick = () => showView('toggles');
+$('#wifi-settings').onclick = () => api.system('wifi-settings');
+$('#wifi-note button').onclick = () => api.system('location-settings');
+$('#wifi-switch').onclick = async () => {
+  const b = $('#wifi-switch');
+  const on = b.getAttribute('aria-checked') !== 'true';
+  b.setAttribute('aria-checked', String(on));
+  b.classList.add('busy');
+  netTurn++;
+  const ok = await api.wifiRadio(on).catch(() => false);
+  b.classList.remove('busy');
+  if (!ok) api.system('wifi-settings'); // a switch on the case, or Windows keeps it to itself
+  refreshWifi(true);
+};
 
 const CONFIRM = { // question, what it means, button
   restart: ['restartAsk', 'appsWillClose', 'restart'],
@@ -650,15 +883,16 @@ document.querySelectorAll('#power-menu .item').forEach((b) => {
 $('#cf-cancel').onclick = () => { pending = null; showView('power'); };
 $('#cf-go').onclick = () => { if (pending) api.system(pending); pending = null; };
 
-const VIEWS = { toggles: '#toggles', power: '#power-menu', confirm: '#confirm', audio: '#audio-menu' };
+const VIEWS = { toggles: '#toggles', power: '#power-menu', confirm: '#confirm', audio: '#audio-menu', wifi: '#wifi-menu' };
+const UNFOLDS = { audio: unfoldDevices, wifi: unfoldNetworks }; // the views that come and go with motion
 let view = 'toggles';
 function showView(v) {
   const was = view;
   view = v;
   // Into and out of the device list with motion, when the menu is on screen; everything else at once.
-  if (was !== v && (was === 'audio' || v === 'audio') && !reduceMotion.matches && $('#quick-panel').classList.contains('shown')) {
+  if (was !== v && (UNFOLDS[was] || UNFOLDS[v]) && !reduceMotion.matches && $('#quick-panel').classList.contains('shown')) {
     changeView($(VIEWS[was]), $(VIEWS[v]), () => setView(v));
-    if (v === 'audio') unfoldDevices();
+    if (UNFOLDS[v]) UNFOLDS[v]();
     return;
   }
   if (morph) morph.end();
@@ -670,27 +904,18 @@ function setView(v) {
   $('#power-menu').hidden = v !== 'power';
   $('#confirm').hidden = v !== 'confirm';
   $('#audio-menu').hidden = v !== 'audio';
+  $('#wifi-menu').hidden = v !== 'wifi';
   $('#qs-power').classList.toggle('on', v === 'power' || v === 'confirm');
   $('#qs-vol').classList.toggle('on', v === 'audio');
   $('#qs-vol').setAttribute('aria-expanded', String(v === 'audio'));
   watchDevices(v === 'audio');
+  watchNetworks(v === 'wifi');
 }
 
 function fitWindow() {
   if (morph) return; // on its way to another height; fitted at the end
   const card = document.querySelector('.card:not([hidden])');
   if (card) api.resizePopover(card.offsetHeight + 6 + 14);
-}
-
-if (navigator.getBattery) {
-  navigator.getBattery().then((b) => {
-    const render = () => {
-      const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
-      $('#bat-info').textContent = desktop ? '' : tr('percent', Math.round(b.level * 100));
-    };
-    b.addEventListener('levelchange', render);
-    render();
-  });
 }
 
 // ---------------------------------------------------------------- notifications
@@ -818,6 +1043,7 @@ addEventListener('language', () => {
   renderCalendar();
   renderRecord(recordState);
   renderToggles();
+  renderWifi();
   renderNotifications(notifShown);
 });
 
@@ -838,7 +1064,7 @@ function sleepSoon() {
   }, 400);
 }
 
-api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, media: mediaNow, notifications: notifNow, token }) => {
+api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, wifi, media: mediaNow, notifications: notifNow, token }) => {
   wake();
   resetMedia();
   if (kind === 'calendar') { notifKey = ''; renderNotifications(notifNow); }
@@ -851,7 +1077,7 @@ api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, 
   }
   const card = $(kind === 'calendar' ? '#calendar-panel' : '#quick-panel');
   card.classList.remove('leaving');
-  if (kind === 'calendar') { shown = new Date(); renderCalendar(); } else { showView('toggles'); renderToggles(); }
+  if (kind === 'calendar') { shown = new Date(); renderCalendar(); } else { showView('toggles'); renderToggles(); wifiOpened(wifi); }
   card.hidden = false;
   fitWindow();
   // The window is shown only after this: its first frame is the hidden card, never the old one.
@@ -882,6 +1108,8 @@ api.on('popover:hide', () => {
   card.classList.remove('shown');
   mediaLive = false;
   watchDevices(false);
+  watchNetworks(false);
+  closeNetwork();
   sleepSoon();
 });
 

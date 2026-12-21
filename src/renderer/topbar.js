@@ -182,8 +182,12 @@ if (navigator.getBattery) {
       const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
       $('#bat').hidden = desktop;
       $('#bat').innerHTML = ICONS.battery(b.level, b.charging);
-      $('#bat').title = tr('percent', Math.round(b.level * 100));
+      const pct = Math.round(b.level * 100);
+      const low = pct <= 15 && !b.charging;
+      $('#bat').tipView = { icon: ICONS.battery(b.level, b.charging), name: tr('battery'), level: pct, kind: b.charging ? 'good' : low ? 'low' : '', sub: b.charging ? tr('tipCharging') : low ? tr('tipLow') : '' };
+      $('#bat').title = tr('battery') + ': ' + tr('percent', pct);
     };
+    addEventListener('language', render);
     ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange'].forEach((e) => b.addEventListener(e, render));
     render();
   });

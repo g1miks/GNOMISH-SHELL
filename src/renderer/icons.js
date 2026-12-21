@@ -5,6 +5,12 @@
 
   window.ICONS = {
     wifi: F('<path d="M8 14.2 0.6 5.4a11.6 11.6 0 0 1 14.8 0z"/>'),
+    // Strength 0-3: the fan filled from its foot, the rest faint.
+    wifiBars(n) {
+      const r = [4.6, 8.1, 11.6][n - 1];
+      const fan = (q) => { const x = (q * 0.638).toFixed(2), y = (14.2 - q * 0.759).toFixed(2); return `M8 14.2 ${(8 - x).toFixed(2)} ${y}a${q} ${q} 0 0 1 ${(2 * x).toFixed(2)} 0z`; };
+      return F(`<path opacity=".3" d="${fan(11.6)}"/>` + (r ? `<path d="${fan(r)}"/>` : ''));
+    },
     // Ethernet port: a jack with its latch tab at the bottom and the contact pins inside.
     ethernet: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 2.4h8.8a1.1 1.1 0 0 1 1.1 1.1v5.4a1.1 1.1 0 0 1-1.1 1.1H11v2.2H5v-2.2H3.6a1.1 1.1 0 0 1-1.1-1.1V3.5a1.1 1.1 0 0 1 1.1-1.1z"/><path d="M5.5 4.6v2.4M8 4.6v2.4M10.5 4.6v2.4" stroke-width="1.2"/></svg>`,
     wifiOff: F('<path opacity=".35" d="M8 14.2 0.6 5.4a11.6 11.6 0 0 1 14.8 0z"/>'),
@@ -51,6 +57,7 @@
     // Screen recording: a camera-shutter ring with the red-dot "record" inside (dot uses currentColor).
     record: S('<circle cx="8" cy="8" r="6.2"/>').replace('</svg>', '<circle cx="8" cy="8" r="3.1" fill="currentColor" stroke="none"/></svg>'),
     stop: F('<rect x="3.5" y="3.5" width="9" height="9" rx="2"/>'),
+    eye: S('<path d="M1.2 8S3.7 3.5 8 3.5 14.8 8 14.8 8 12.3 12.5 8 12.5 1.2 8 1.2 8z" stroke-width="1.4"/><circle cx="8" cy="8" r="2" stroke-width="1.4"/>'),
     check: S('<path d="m3 8.4 3.2 3.2L13 4.8" stroke-width="1.9"/>'),
     folder: S('<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.2l1.4 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>'),
     updated: S('<path d="m3.4 8.6 3.1 3.1 6.1-7"/>'),

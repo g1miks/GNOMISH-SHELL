@@ -254,10 +254,6 @@
      buttons at the right when there is no audio device (the volume row is hidden then). */
   .qs-top .spacer { flex: 0 0 0; }
   .qs-top .volume[hidden] + .spacer { flex: 1; }
-  .qs-top .info { padding-left: 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
-  /* No battery (a desktop PC): the empty label must not take its padding and flex gap at the left
-     edge — the volume button should sit as close to the edge as the round buttons do at the right. */
-  .qs-top .info:empty { display: none; }
   .circle {
     width: 38px; height: 38px; border-radius: 50%;
     background: var(--pill-bg);
@@ -338,6 +334,44 @@
   .device .d { font-size: 12px; line-height: 1.25; color: var(--fg-dim); }
   .device .mark { flex: none; color: var(--accent); opacity: 0; transform: scale(0.5); transition: opacity 140ms var(--ease), transform 240ms var(--ease-out); }
   .device.current .mark { opacity: 1; transform: none; }
+  /* Wi-Fi: a button across both columns, there only with an adapter; its list of networks. */
+  #t-wifi { grid-column: 1 / -1; }
+  #t-wifi .w { flex: 1; min-width: 0; }
+  #t-wifi .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #t-wifi .go { opacity: 0.7; transition: transform 200ms var(--ease-out); }
+  #t-wifi:hover .go { transform: translateX(3px); }
+  #wifi-menu, #wifi-menu .item { animation: none; }
+  #wifi-menu .head .w { flex: 1; }
+  #wifi-menu .head { padding: 2px 8px 8px 4px; }
+  .switch { width: 44px; height: 24px; border-radius: 99px; background: var(--item-active); position: relative; flex: none; transition: background-color 200ms var(--ease); }
+  .switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform 220ms var(--ease-out); }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(20px); }
+  .switch.busy { opacity: 0.6; pointer-events: none; }
+  #wifi-list { max-height: 300px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+  .net { border-radius: 12px; transition: background-color 160ms var(--ease); }
+  .net.open { background: rgba(255, 255, 255, 0.06); }
+  .net .lock { flex: none; color: var(--fg-faint); }
+  .net .lock svg.icon { width: 13px; height: 13px; }
+  .net .mark { width: 16px; height: 16px; }
+  .net.joining .mark { opacity: 1; transform: none; border-radius: 50%; border: 2px solid var(--item-active); border-top-color: var(--accent); animation: netSpin 800ms linear infinite; }
+  .net.joining .mark svg { display: none; }
+  .net.failed .d { color: #ff8a75; }
+  @keyframes netSpin { to { rotate: 360deg; } }
+  .net .more { display: flex; gap: 8px; padding: 4px 10px 10px 40px; }
+  .net .more button.act { height: 32px; padding: 0 14px; border-radius: 99px; background: var(--item-active); font-size: 13px; font-weight: 700; white-space: nowrap; transition: background-color 120ms var(--ease), opacity 120ms var(--ease); }
+  .net .more button.act:hover { background: rgba(255, 255, 255, 0.24); }
+  .net .more button.act.go { background: var(--accent); }
+  .net .more button.act.go:hover { background: var(--accent-hover); }
+  .net .more button.act:disabled { opacity: 0.45; pointer-events: none; }
+  .net .field { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; border-radius: 99px; background: rgba(0, 0, 0, 0.25); box-shadow: inset 0 0 0 1px var(--menu-border); }
+  .net .field:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+  .net .field input { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 14px; border: 0; outline: none; background: none; color: var(--fg); font: inherit; font-size: 13px; user-select: text; -webkit-user-select: text; }
+  .net .field input::placeholder { color: var(--fg-faint); }
+  .net .field button { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--fg-faint); }
+  .net .field button:hover, .net .field button.on { color: var(--fg); }
+  #wifi-note { padding: 4px 12px 10px; color: var(--fg-dim); font-size: 13px; line-height: 1.35; }
+  #wifi-note button { display: block; margin-top: 8px; font-weight: 700; color: var(--accent-hover); }
   .submenu .sep { height: 1px; margin: 6px 10px; background: var(--menu-border); }
   .submenu .none { padding: 4px 12px 10px; color: var(--fg-dim); font-size: 13px; }
   .slider {
@@ -443,7 +477,6 @@
 
   <div class="card" id="quick-panel" hidden>
     <div class="qs-top stagger">
-      <span class="info" id="bat-info"></span>
       <div class="volume" id="volume-row" hidden>
         <button class="circle" id="qs-vol" aria-haspopup="true" aria-expanded="false" title="Sound output"></button>
         <input type="range" class="slider" id="vol-slider" min="0" max="100" step="1" value="0" data-t-label="volume" aria-label="Volume">
@@ -456,6 +489,7 @@
     </div>
 
     <div class="toggles" id="toggles">
+      <button class="toggle" id="t-wifi" hidden><span class="ico"></span><span class="w"><div class="t">Wi-Fi</div><div class="s"></div></span><span class="go"></span></button>
       <button class="toggle" id="t-taskbar"><span class="ico"></span><span><div class="t" data-t="taskbar">Taskbar</div><div class="s"></div></span></button>
       <button class="toggle" id="t-dark"><span class="ico"></span><span><div class="t" data-t="darkStyle">Dark style</div><div class="s"></div></span></button>
       <button class="toggle" id="t-hover" data-t-title="hoverFocusHint" title="The window under the pointer becomes active without a click"><span class="ico"></span><span><div class="t" data-t="hoverFocus">Focus on hover</div><div class="s"></div></span></button>
@@ -482,6 +516,14 @@
         <div class="sep"></div>
         <button class="item" id="mic-mute"><span class="i"></span><span class="label"></span></button>
       </div>
+    </div>
+
+    <div class="submenu" id="wifi-menu" hidden>
+      <div class="head"><button class="round" id="wifi-back" data-t-label="back" aria-label="Back"></button><span class="w">Wi-Fi</span><button class="switch" id="wifi-switch" role="switch" aria-checked="true" data-t-label="wifiSwitch" aria-label="Turn Wi-Fi on or off"></button></div>
+      <div id="wifi-list"></div>
+      <div id="wifi-note" hidden><span></span><button data-t="wifiAllow">Open location settings</button></div>
+      <div class="sep"></div>
+      <button class="item" id="wifi-settings"><span class="i"></span><span data-t="wifiSettings">Wi-Fi settings</span></button>
     </div>
 
     <div class="submenu" id="power-menu" hidden>
