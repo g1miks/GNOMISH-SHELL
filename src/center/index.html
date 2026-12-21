@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
-<title>Gnomish Центр</title>
+<title>Gnomish Center</title>
 <link rel="stylesheet" href="../renderer/theme.css">
 <link rel="stylesheet" href="center.css">
 </head>
@@ -12,9 +12,9 @@
   <header id="titlebar">
     <div id="lang-switch"></div>
     <div class="wc">
-      <button id="wc-min" aria-label="Свернуть"><svg viewBox="0 0 16 16"><path d="M4 8.5h8"/></svg></button>
-      <button id="wc-max" aria-label="Развернуть"><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button>
-      <button id="wc-close" aria-label="Закрыть"><svg viewBox="0 0 16 16"><path d="m5 5 6 6M11 5l-6 6"/></svg></button>
+      <button id="wc-min" aria-label="Minimize"><svg viewBox="0 0 16 16"><path d="M4 8.5h8"/></svg></button>
+      <button id="wc-max" aria-label="Maximize"><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button>
+      <button id="wc-close" aria-label="Close"><svg viewBox="0 0 16 16"><path d="m5 5 6 6M11 5l-6 6"/></svg></button>
     </div>
   </header>
 
@@ -22,21 +22,21 @@
   <section id="wizard" hidden>
     <div id="stage"></div>
     <footer id="wiz-foot">
-      <button class="btn flat" id="wiz-back">Назад</button>
+      <button class="btn flat" id="wiz-back">Back</button>
       <div id="dots"></div>
-      <button class="btn primary" id="wiz-next">Далее</button>
+      <button class="btn primary" id="wiz-next">Next</button>
     </footer>
   </section>
 
   <!-- Settings: sidebar + pages -->
   <section id="settings" hidden>
     <aside id="sidebar">
-      <div id="brand"><span class="logo-sm"></span><div><b>Gnomish Центр</b><small id="brand-ver"></small></div></div>
+      <div id="brand"><span class="logo-sm"></span><div><b>Gnomish Center</b><small id="brand-ver"></small></div></div>
       <nav id="nav"><div id="nav-ind"></div></nav>
       <div id="side-foot"></div>
     </aside>
     <main id="content">
-      <div id="banner" hidden><span class="b-dot"></span><span class="b-text">Оболочка сейчас не запущена — изменения применятся при запуске.</span><button class="btn small" id="banner-run">Запустить</button></div>
+      <div id="banner" hidden><span class="b-dot"></span><span class="b-text">The shell is not running — changes will apply when it starts.</span><button class="btn small" id="banner-run">Start</button></div>
       <div id="pages"></div>
     </main>
   </section>
@@ -45,6 +45,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="../renderer/icons.js"></script>
+<script src="../renderer/texts.js"></script>
 <script src="i18n.js"></script>
 <script src="center.js"></script>
 </body>

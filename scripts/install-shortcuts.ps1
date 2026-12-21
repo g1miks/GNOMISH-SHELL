@@ -13,7 +13,7 @@ $startup = [Environment]::GetFolderPath('Startup')
 $links = @(
   @{ Path = Join-Path $desktop 'Gnomish Shell.lnk'; Args = ''; Desc = 'GNOME-style shell for Windows' },
   @{ Path = Join-Path $programs 'Gnomish Shell.lnk'; Args = ''; Desc = 'GNOME-style shell for Windows' },
-  @{ Path = Join-Path $programs 'Закрыть Gnomish Shell.lnk'; Args = '--quit'; Desc = 'Close Gnomish Shell' }
+  @{ Path = Join-Path $programs 'Close Gnomish Shell.lnk'; Args = '--quit'; Desc = 'Close Gnomish Shell' }
 )
 $autostartLink = Join-Path $startup 'Gnomish Shell.lnk'
 # Autostart is a Task Scheduler "at sign-in" task: Windows holds the Startup folder back for

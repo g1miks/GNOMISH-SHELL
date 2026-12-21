@@ -11,6 +11,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { execFile } = require('child_process');
 const win32 = require('./win32');
+const { tr, lang, text, LANGS } = require('./i18n');
 
 const START_MENU_DIRS = [
   path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft\\Windows\\Start Menu\\Programs'),
@@ -22,13 +23,13 @@ const WINDIR = (process.env.WINDIR || 'C:\\Windows').toLowerCase();
 // Start-menu folders that hold system tools rather than programs.
 const SYSTEM_FOLDERS = /(^|\\)(accessibility|accessories|administrative tools|system tools|windows powershell|windows kits|windows system|windows tools|startup|visual studio tools|maintenance)(\\|$)/i;
 // Names of things that are not an app to open: services, shells, installers, help and links.
-const NOT_AN_APP = /(uninstall|деинсталл|удал(ить|ение)|install additional|installer|установщик|setup|readme|help|справк|documentation|документац|faq|license|лиценз|release notes|новости|website|веб-сайт|manual|руководство|debug|диагност|command prompt|командн|powershell|terminal|терминал|\bcmd\b|\bbash\b|закрыть|private browsing|приватный просмотр|safe mode)/i;
+const NOT_AN_APP = /(uninstall|деинсталл|удал(ить|ение)|install additional|installer|установщик|setup|readme|help|справк|documentation|документац|faq|license|лиценз|release notes|новости|website|веб-сайт|manual|руководство|debug|диагност|command prompt|командн|powershell|terminal|терминал|\bcmd\b|\bbash\b|закрыть|close gnomish|private browsing|приватный просмотр|safe mode)/i;
 // Store apps that are system plumbing, not programs.
 const SYSTEM_STORE_APPS = /(terminal|терминал|powershell|command prompt|windows security|безопасность windows|game bar|get help|техническая поддержка|get started|начало работы|click to do|действие щелчком|tips|советы|feedback hub|центр отзывов|windows backup|архивация|cross device|narrator|экранный диктор|magnif|экранная лупа|captions|субтитры|voice access|голосовой доступ|on-screen keyboard|экранная клавиатура|quick assist|быстрая помощь|dev home|diagnostic|windows copilot|^настройки$|^settings$)/i;
 
 const BUILTIN = [
-  { id: 'builtin:explorer', name: 'Проводник', launch: 'C:\\Windows\\explorer.exe', exe: 'C:\\Windows\\explorer.exe', iconSource: 'C:\\Windows\\explorer.exe' },
-  { id: 'builtin:settings', name: 'Параметры', launch: 'ms-settings:', exe: 'C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe', iconSource: 'shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel' },
+  { id: 'builtin:explorer', get name() { return tr('explorer'); }, launch: 'C:\\Windows\\explorer.exe', exe: 'C:\\Windows\\explorer.exe', iconSource: 'C:\\Windows\\explorer.exe' },
+  { id: 'builtin:settings', get name() { return tr('settings'); }, launch: 'ms-settings:', exe: 'C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe', iconSource: 'shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel' },
 ];
 
 // The scan runs while the shell is in use, on its main thread: files are read off it, and between two
@@ -267,6 +268,14 @@ function applyHidden() {
   return catalog;
 }
 
+const inOrder = (list) => list.sort((a, b) => a.name.localeCompare(b.name, lang()));
+// The names the shell itself gives, in the language set now. (All the others come from Windows.)
+function relabel() {
+  for (const b of BUILTIN) for (const a of rawCatalog) if (a.id === b.id) a.name = b.name;
+  rawCatalog = inOrder(rawCatalog);
+  return applyHidden();
+}
+
 // true when a saved catalog was found (catalog is then usable right away).
 function loadCachedCatalog() {
   try {
@@ -274,7 +283,7 @@ function loadCachedCatalog() {
     if (!Array.isArray(list) || !list.length) return false;
     loadHidden();
     rawCatalog = list.map((a) => ({ ...a, aliases: a.aliases || [] }));
-    applyHidden();
+    relabel();
     return true;
   } catch { return false; }
 }
@@ -306,15 +315,20 @@ async function loadCatalog() {
     byName.set(nameKey, a);
     if (a.key) byKey.set(a.key, a);
   };
-  BUILTIN.forEach(add);
+  for (const b of BUILTIN) {
+    add({ ...b });
+    // Windows may call it by its name in the other language.
+    for (const l of LANGS) byName.set(text(l, b.id.split(':')[1]).toLowerCase(), byName.get(b.name.toLowerCase()));
+  }
   const packaged = scanPackagedApps(); // takes the longest: meanwhile
   (await scanDesktop()).forEach(add);
   (await scanStartMenu()).forEach(add);
   const store = await packaged;
   storeAnswered = !!store;
   (store || rawCatalog.filter((a) => a.id.startsWith('uwp:')).map((a) => ({ ...a, key: a.id }))).forEach(add);
-  await pickIconSources([...byName.values()]);
-  rawCatalog = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const found = [...new Set(byName.values())];
+  await pickIconSources(found);
+  rawCatalog = inOrder(found);
   applyHidden();
   lastScanChanged = saveCatalogCache();
   return catalog;
@@ -424,7 +438,7 @@ async function launch(entry) {
 }
 
 // ---- favorites (dash), persisted in userData
-const DEFAULT_FAVORITES = [/^(firefox|google chrome|microsoft edge)$/i, /^проводник$/i, /^visual studio code$/i, /^telegram/i, /^discord$/i, /^параметры$/i];
+const DEFAULT_FAVORITES = [/^(firefox|google chrome|microsoft edge)$/i, /^(проводник|file explorer)$/i, /^visual studio code$/i, /^telegram/i, /^discord$/i, /^(параметры|settings)$/i];
 
 function favoritesFile() { return path.join(app.getPath('userData'), 'favorites.json'); }
 
@@ -458,4 +472,4 @@ function saveFavorites(ids) {
   } catch (e) { console.error('cannot save favorites', e); }
 }
 
-module.exports = { watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, launch, loadFavorites, saveFavorites };
+module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, launch, loadFavorites, saveFavorites };

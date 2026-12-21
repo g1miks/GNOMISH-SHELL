@@ -1,5 +1,5 @@
-// One copy of the files, two programs: Gnomish Shell itself, and Gnomish Центр (installer +
-// customisation). The Центр runs when started with --center, or when the executable is the setup
+// One copy of the files, two programs: Gnomish Shell itself, and Gnomish Center (installer +
+// customisation). Gnomish Center runs when started with --center, or when the executable is the setup
 // one ("Gnomish Setup.exe" in the downloadable folder).
 const path = require('path');
 const exe = path.basename(process.execPath).toLowerCase();

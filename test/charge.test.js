@@ -1,5 +1,6 @@
 // npm test. Charge of mice and headsets: receivers played by the test, with answers as the real ones give them
 // (recorded or documented by the projects in THIRD-PARTY.md). Needs no devices; nothing is sent to any.
+process.env.APPDATA = require('path').join(require('os').tmpdir(), 'gnomish-test-none'); // the default settings, not those of this computer
 const test = require('node:test');
 const assert = require('node:assert');
 const { makeWatch, DRIVERS, VENDORS } = require('../src/charge/watch');
@@ -227,7 +228,7 @@ test('CompX receivers with other ways to answer', () => {
   assert.deepEqual(short(computer([feature]).look().mouse), ['VGN F1 MOBA', 40, true, false]);
   const split = device(0x25a7, 0xfa3f, [[0xff02, 2, 1, { input: 0, output: 17, feature: 0 }], [0xff01, 1, 1]],
     (q) => Object.assign(q[1] === 3 ? at(17, { 0: 9, 1: 3, 6: 1 }) : at(17, { 0: 9, 1: 4, 6: 7 }), { to: 1 }), '2.4G Wireless Receiver');
-  assert.deepEqual(short(computer([split]).look().mouse), ['Беспроводная мышь', 70, false, false]);
+  assert.deepEqual(short(computer([split]).look().mouse), ['Wireless mouse', 70, false, false]);
 });
 test('CompX: the level by voltage, as the makers\' programs count it', () => {
   const f = (mv) => at(17, { 0: 8, 1: 4, 6: 33, 8: mv >> 8, 9: mv & 0xff });

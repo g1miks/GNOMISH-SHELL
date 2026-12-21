@@ -4,6 +4,7 @@
 // Everything runs on the calling thread; every function returns null / false if audio is unavailable.
 const koffi = require('koffi');
 const { threadId, isMainThread } = require('worker_threads');
+const { tr } = require('./i18n');
 
 // koffi's type names are shared by all threads of the process, and audio-worker.js loads this file as well.
 const N = isMainThread ? '' : '_t' + threadId;
@@ -29,7 +30,7 @@ const CLSCTX_ALL = 23;
 const CoTaskMemFree = ole32.func('void __stdcall CoTaskMemFree(void *p)');
 const PropVariantClear = ole32.func('int32 __stdcall PropVariantClear(void *pv)');
 const PROPERTYKEY = koffi.struct('PROPERTYKEY' + N, { fmtid: GUID, pid: 'uint32' });
-const PKEY_DeviceDesc = { fmtid: guid('A45C254E-DF1C-4EFD-8020-67D146A850E0'), pid: 2 };         // "Динамики"
+const PKEY_DeviceDesc = { fmtid: guid('A45C254E-DF1C-4EFD-8020-67D146A850E0'), pid: 2 };         // "Speakers"
 const PKEY_InterfaceName = { fmtid: guid('026E516E-B814-414B-83CD-856D6FEF4822'), pid: 2 };      // "Realtek(R) Audio"
 const PKEY_FormFactor = { fmtid: guid('1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E'), pid: 0 };
 
@@ -172,7 +173,7 @@ function listDevices(flow = PLAYBACK) {
         if (!id || method(dev, 4, PROTOS.openStore)(dev, 0 /* read */, store) < 0 || !store[0]) return;
         try {
           const detail = property(store[0], PKEY_InterfaceName) || '';
-          const name = property(store[0], PKEY_DeviceDesc) || detail || (flow === CAPTURE ? 'Микрофон' : 'Устройство вывода');
+          const name = property(store[0], PKEY_DeviceDesc) || detail || tr(flow === CAPTURE ? 'microphone' : 'outputDevice');
           const kind = KINDS[property(store[0], PKEY_FormFactor)] || (flow === CAPTURE ? 'mic' : 'speakers');
           out.push({ id, name, detail: detail === name ? '' : detail, kind, current: id === now });
         } finally { release(store[0]); }

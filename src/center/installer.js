@@ -4,7 +4,7 @@
 // that Smart App Control blocks), so installing is copying: the runtime this app runs on plus the
 // app's own files go to %LOCALAPPDATA%\Programs\Gnomish Shell. Then come the Start-menu and desktop
 // shortcuts, the entry in "Apps > Installed apps" (HKCU ... \Uninstall\GnomishShell, whose "Uninstall"
-// opens Gnomish Центр on its removal page) and, if wanted, the sign-in task that starts the shell.
+// opens Gnomish Center on its removal page) and, if wanted, the sign-in task that starts the shell.
 //
 // GNOMISH_SANDBOX=<dir> puts all of it under <dir> instead (and uses a test registry key and task
 // name), so the whole flow can be tried without touching the real installation.
@@ -20,10 +20,8 @@ const REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\
 const TASK = SANDBOX ? 'Gnomish Shell (test)' : 'Gnomish Shell';
 const AUMID = 'GnomishShell.Center';
 
-// ---------------------------------------------------------------- language (Russian or English)
-// Gnomish Центр's choice in prefs.json, else Windows' own language.
-const systemLang = () => ((app.getLocale() || '').toLowerCase().startsWith('ru') ? 'ru' : 'en');
-const lang = () => require('../prefs').read().language || systemLang();
+// ---------------------------------------------------------------- language (English or Russian)
+const { lang } = require('../i18n'); // the choice in prefs.json
 const TEXT = {
   ru: {
     fromInstalled: 'Установка запущена из уже установленной копии',
@@ -50,7 +48,7 @@ const TEXT = {
     centerDesc: 'Settings and setup of Gnomish Shell',
   },
 };
-const tx = (key, l = lang()) => (TEXT[l] || TEXT.ru)[key];
+const tx = (key, l = lang()) => (TEXT[l] || TEXT.en)[key];
 
 function paths(l = lang()) {
   const local = process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local');
@@ -104,7 +102,7 @@ function ps(script, env = {}) {
 }
 
 // ---------------------------------------------------------------- running shells
-// Main processes of Gnomish Shell (not its helper processes, not this app). Gnomish Центр looks every few
+// Main processes of Gnomish Shell (not its helper processes, not this app). Gnomish Center looks every few
 // seconds while it is open, so Windows is asked directly; through PowerShell only if that fails.
 async function shellProcesses(onlyUnder) {
   let found;
@@ -152,7 +150,7 @@ async function stopShells(onlyUnder) {
   return list.length;
 }
 
-// Anything else still running from the install folder (Gnomish Центр of that copy): its files
+// Anything else still running from the install folder (Gnomish Center of that copy): its files
 // could not be replaced or deleted otherwise.
 async function killUnder(dir) {
   const r = await ps("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:GN_DIR + '\\', 'OrdinalIgnoreCase') } | ForEach-Object { $_.ProcessId }", { GN_DIR: dir });
@@ -187,7 +185,7 @@ async function payload(dest) {
   const rt = [];
   await walk(runtime, '', rt, (r) => {
     const low = r.toLowerCase();
-    return low === path.join('resources', 'app') || low === path.join('resources', 'default_app.asar') || low.endsWith('.log') || low === 'прочтите.txt';
+    return low === path.join('resources', 'app') || low === path.join('resources', 'default_app.asar') || low.endsWith('.log') || low === 'read me.txt';
   });
   const self = path.basename(process.execPath);
   for (const r of rt) {
@@ -419,6 +417,6 @@ async function uninstall(opts, progress) {
 }
 
 module.exports = {
-  SANDBOX, AUMID, systemLang, paths, installed, runningInstalled, sourceVersion, shellRunning, stopShells, launchShell,
+  SANDBOX, AUMID, paths, installed, runningInstalled, sourceVersion, shellRunning, stopShells, launchShell,
   autostartEnabled, setAutostart, desktopShortcut, install, uninstall,
 };

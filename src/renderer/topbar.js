@@ -2,11 +2,7 @@ const api = window.shellApi;
 const $ = (s) => document.querySelector(s);
 
 // ---- clock
-// What it shows is set in Gnomish Центр: weekday, date, seconds.
-const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
-const dayFmt = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
-const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const secFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+// What it shows is set in Gnomish Center: weekday, date, seconds.
 // The DOM is touched only when the text changes (once a minute without seconds), and a new minute
 // eases in; checked each second so sleep/resume and clock changes are picked up.
 let shownTime = '';
@@ -17,9 +13,10 @@ function tick() {
   clearTimeout(tickTimer);
   const now = new Date();
   const p = window.PREFS || {};
-  const minute = timeFmt.format(now);
-  const time = p.clockSeconds ? secFmt.format(now) : minute;
-  const date = [p.clockWeekday ? dayFmt.format(now) : '', p.clockDate === false ? '' : dateFmt.format(now)].filter(Boolean).join(' ');
+  const fmt = TEXTS.dates;
+  const minute = fmt.time(now);
+  const time = p.clockSeconds ? fmt.seconds(now) : minute;
+  const date = [p.clockWeekday ? fmt.weekdayShort(now) : '', p.clockDate === false ? '' : fmt.day(now)].filter(Boolean).join(' ');
   if (time !== shownTime || date !== shownDate) {
     const el = $('#clock .time');
     const d = $('#clock .date');
@@ -36,7 +33,7 @@ function tick() {
 tick();
 addEventListener('prefs', tick);
 
-// ---- hot corner (Gnomish Центр): watched by the main process. Here only a click right in it is
+// ---- hot corner (Gnomish Center): watched by the main process. Here only a click right in it is
 // swallowed: it would press the workspace button and undo what the corner has just done.
 const hot = $('#hot-corner');
 const syncHot = () => { hot.hidden = !(window.PREFS && window.PREFS.hotCorner); };
@@ -55,7 +52,7 @@ async function renderNet() {
   let c = { kind: 'none', name: '' };
   try { c = await api.getNetwork(); } catch { /* keep "none" */ }
   const key = navigator.onLine === false && c.kind !== 'ethernet' ? 'none' : c.kind;
-  const title = key === 'none' ? 'Нет подключения' : (key === 'ethernet' ? 'Кабель: ' : key === 'wifi' ? 'Wi-Fi: ' : '') + c.name;
+  const title = key === 'none' ? tr('netNone') : key === 'ethernet' ? tr('netCable', c.name) : key === 'wifi' ? tr('netWifi', c.name) : c.name;
   if (title !== netTitle) $('#net').title = netTitle = title;
   if (key === netKey) return;
   netKey = key;
@@ -95,9 +92,10 @@ api.on('frames:watch', (ms) => {
 });
 addEventListener('online', renderNet);
 addEventListener('offline', renderNet);
+addEventListener('language', renderNet);
 renderNet();
 setInterval(() => { if (!barAway) renderNet(); }, 3000);
-// Icons can be switched off one by one in Gnomish Центр.
+// Icons can be switched off one by one in Gnomish Center.
 const shown = (pref) => !window.PREFS || window.PREFS[pref] !== false;
 const syncNet = () => { $('#net').hidden = !shown('showNetwork'); };
 addEventListener('prefs', syncNet);
@@ -131,13 +129,13 @@ function renderCharge(el, icon, what, d) {
   el.querySelector('.model > span').textContent = d.name;
   el.classList.toggle('charging', d.charging && !d.off);
   el.classList.toggle('low', d.level <= ((window.PREFS && window.PREFS.lowCharge) || 15) && !d.charging);
-  el.title = what + ' ' + d.name + ': ' + d.level + ' %' + (d.off ? ' (спит, последнее значение)' : d.charging ? ', заряжается' : '');
+  el.title = tr('chargeTitle', tr(what), d.name, d.level, d.off ? 'off' : d.charging ? 'charging' : '');
 }
 let charges = { mouse: null, headset: null };
 function renderCharges(st) {
   charges = st;
-  renderCharge($('#charge-mouse'), 'mouse', 'Мышь', st.mouse);
-  renderCharge($('#charge-headset'), 'headphones', 'Наушники', st.headset);
+  renderCharge($('#charge-mouse'), 'mouse', 'mouse', st.mouse);
+  renderCharge($('#charge-headset'), 'headphones', 'headset', st.headset);
 }
 addEventListener('prefs', () => renderCharges(charges));
 // A click slides the model's name out; it goes back by itself, or with another click.
@@ -158,7 +156,7 @@ function renderMic(st) {
   if (el.hidden) return;
   if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.mic; }
   el.classList.toggle('muted', st.muted);
-  el.title = 'Микрофон ' + (st.muted ? 'выключен' : 'включён') + ', его использует: ' + st.users.join(', ') + '. Щелчок — ' + (st.muted ? 'включить' : 'выключить');
+  el.title = tr('micTitle', st.muted, st.users.join(', '));
   el.setAttribute('aria-label', el.title);
 }
 $('#mic').addEventListener('click', async () => { const st = await api.setMicMuted(!mic.muted); if (st) renderMic(st); });
@@ -175,7 +173,7 @@ if (navigator.getBattery) {
       const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
       $('#bat').hidden = desktop;
       $('#bat').innerHTML = ICONS.battery(b.level, b.charging);
-      $('#bat').title = Math.round(b.level * 100) + ' %';
+      $('#bat').title = tr('percent', Math.round(b.level * 100));
     };
     ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange'].forEach((e) => b.addEventListener(e, render));
     render();
@@ -215,13 +213,14 @@ function fmtElapsed(ms) {
 function fitIsland() { island.style.setProperty('--iw', Math.ceil(islandContent.offsetWidth) + 'px'); }
 
 function islandView(status, st) {
+  const lbl = (key, cls = 'lbl') => `<span class="${cls}" data-t="${key}">${tr(key)}</span>`;
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   switch (status) {
-    case 'starting': return { html: '<span class="dot wait"></span><span class="lbl">Запись…</span>' };
-    case 'recording': return { html: '<span class="dot"></span><span class="t">0:00</span><button class="stop" title="Остановить запись (Ctrl+Shift+Alt+R)" aria-label="Остановить запись">' + ICONS.stop + '</button>', button: true };
-    case 'stopping': return { html: '<span class="spin"></span><span class="lbl">Сохранение…</span>' };
-    case 'saved': return { html: '<span class="ok">' + ICONS.check + '</span><span class="lbl">Запись сохранена</span><span class="sub">Показать</span>' };
-    case 'error': return { html: '<span class="err">' + ICONS.alert + '</span><span class="lbl">' + esc(st.message || 'Ошибка записи') + '</span>' };
+    case 'starting': return { html: '<span class="dot wait"></span>' + lbl('recStarting') };
+    case 'recording': return { html: '<span class="dot"></span><span class="t">0:00</span><button class="stop" data-t-title="recStopKeys" title="' + tr('recStopKeys') + '" data-t-label="recStop" aria-label="' + tr('recStop') + '">' + ICONS.stop + '</button>', button: true };
+    case 'stopping': return { html: '<span class="spin"></span>' + lbl('recSaving') };
+    case 'saved': return { html: '<span class="ok">' + ICONS.check + '</span>' + lbl('recSaved') + lbl('recShow', 'sub') };
+    case 'error': return { html: '<span class="err">' + ICONS.alert + '</span><span class="lbl">' + esc(st.message || tr('recError')) + '</span>' };
     default: return null;
   }
 }
@@ -229,7 +228,7 @@ function islandView(status, st) {
 let lastRecState = null;
 function renderIsland(st) {
   lastRecState = st;
-  // "Островок" off in Gnomish Центр: the clock stays (quick settings still shows the recording).
+  // "Island" off in Gnomish Center: the clock stays (quick settings still shows the recording).
   const status = window.PREFS && window.PREFS.island === false ? 'idle' : (st && st.status) || 'idle';
   if (status === islandStatus) return;
   const was = islandStatus;

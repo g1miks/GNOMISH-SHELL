@@ -26,7 +26,7 @@ const byExe = new Map();
 // once, with a high-quality filter, by the main process: no blurry browser downscaling.
 const DPR = window.devicePixelRatio || 1;
 const GRID_ICON = Math.round(72 * DPR);   // search results
-// Sizes chosen in Gnomish Центр.
+// Sizes chosen in Gnomish Center.
 const DOCK = { small: 40, medium: 50, large: 60 };
 const GRID = {
   small: { icon: 56, w: 124, h: 122, cols: 10, rows: 6 },
@@ -197,7 +197,8 @@ function makeWin(w) {
   const el = document.createElement('div');
   el.className = 'win';
   el.dataset.hwnd = w.hwnd;
-  el.innerHTML = '<div class="frame"></div><img class="appicon" draggable="false"><div class="title"></div><button class="close" aria-label="Закрыть"></button>';
+  el.innerHTML = '<div class="frame"></div><img class="appicon" draggable="false"><div class="title"></div><button class="close" data-t-label="close"></button>';
+  el.querySelector('.close').setAttribute('aria-label', tr('close'));
   el.querySelector('.close').innerHTML = ICONS.close;
   el.addEventListener('click', (e) => {
     if (e.target.closest('.close')) { e.stopPropagation(); closeWin(w.hwnd); return; }
@@ -578,7 +579,7 @@ function hideTooltip() { $('#tooltip').classList.remove('on'); }
 // and the dock widens (kept centred); icons never overlap.
 const WAVE = { peak: 0.5, sigma: 0.97, press: 0.88, stiffness: 330, damping: 0.78 }; // sigma: in icons
 let dockIcon = DOCK.medium; // as drawn now (renderDash)
-// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Центр.
+// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Center.
 const reduceMotion = { get matches() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion'); } };
 const dock = $('#dash');
 const dockSprings = new WeakMap(); // item -> { s, v, sh }  (scale, its velocity, sideways push)
@@ -711,7 +712,7 @@ function renderGrid() {
   dots.textContent = '';
   if (state.pages.length > 1) state.pages.forEach((_, i) => {
     const d = document.createElement('button');
-    d.setAttribute('aria-label', 'Страница ' + (i + 1));
+    d.setAttribute('aria-label', tr('page', i + 1));
     d.addEventListener('click', () => goPage(i));
     dots.appendChild(d);
   });
@@ -756,7 +757,7 @@ function runSearch(raw) {
     else if (n.includes(q)) s = 2;
     if (s >= 0) scored.push([s, a]);
   }
-  scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, 'ru'));
+  scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, TEXTS.lang));
   state.results = scored.slice(0, 16).map((x) => x[1]);
   const list = $('#results-list');
   list.textContent = '';
@@ -837,11 +838,11 @@ function appMenu(ev, app, wins, name) {
   const items = [{ head: name }];
   for (const w of wins.slice(0, 8)) items.push({ label: w.title.length > 48 ? w.title.slice(0, 47) + '…' : w.title, run: () => api.activateWindow(w.hwnd) });
   if (wins.length) items.push('sep');
-  if (app) items.push({ label: wins.length ? 'Новое окно' : 'Открыть', run: () => api.launchApp(app.id) });
+  if (app) items.push({ label: tr(wins.length ? 'newWindow' : 'open'), run: () => api.launchApp(app.id) });
   if (app) {
     const fav = state.favorites.includes(app.id);
     items.push({
-      label: fav ? 'Открепить от панели' : 'Закрепить на панели',
+      label: tr(fav ? 'unpin' : 'pin'),
       run: async () => {
         const next = fav ? state.favorites.filter((x) => x !== app.id) : [...state.favorites, app.id];
         state.favorites = await api.setFavorites(next);
@@ -849,8 +850,8 @@ function appMenu(ev, app, wins, name) {
       },
     });
   }
-  if (wins.length) items.push({ label: wins.length > 1 ? `Закрыть ${wins.length} окна` : 'Закрыть', run: () => wins.forEach((w) => closeWin(w.hwnd)) });
-  if (app && !app.id.startsWith('builtin:')) items.push({ label: 'Скрыть из списка приложений', run: () => api.hideApp(app.id) });
+  if (wins.length) items.push({ label: wins.length > 1 ? tr('closeAll', wins.length) : tr('close'), run: () => wins.forEach((w) => closeWin(w.hwnd)) });
+  if (app && !app.id.startsWith('builtin:')) items.push({ label: tr('hideApp'), run: () => api.hideApp(app.id) });
   openMenu(ev.clientX, ev.clientY, items);
 }
 
@@ -887,7 +888,7 @@ $('#show-apps').addEventListener('click', () => {
   if (state.mode === 'search') $('#search-input').value = '';
   setMode(state.mode === 'apps' ? 'windows' : 'apps');
 });
-$('#show-apps').addEventListener('mouseenter', () => showTooltip($('#show-apps'), 'Показать приложения'));
+$('#show-apps').addEventListener('mouseenter', () => showTooltip($('#show-apps'), tr('showApps')));
 $('#show-apps').addEventListener('mouseleave', hideTooltip);
 
 // ================================================================ open / close

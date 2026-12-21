@@ -2,8 +2,6 @@ const api = window.shellApi;
 const $ = (s) => document.querySelector(s);
 
 // ---------------------------------------------------------------- calendar
-const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
-const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 let shown = new Date();
 
 $('#bell').innerHTML = ICONS.bell;
@@ -11,7 +9,7 @@ $('#bell').innerHTML = ICONS.bell;
 // ---------------------------------------------------------------- media player
 // Under the month. Shown while something plays or is paused; it unfolds after the calendar has
 // appeared, and every change (track, cover, play state) has its own little animation.
-// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Центр.
+// Windows' "show animations" off, or the shell's own animations switched off in Gnomish Center.
 const reduceMotion = { get matches() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion'); } };
 const mediaWrap = $('#media-wrap');
 const mediaCard = $('#media');
@@ -157,7 +155,7 @@ function renderMedia(s) {
   const playing = media.status === 'playing';
   mediaCard.classList.toggle('paused', !playing);
   const toggle = $('#media-toggle');
-  toggle.setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
+  toggle.setAttribute('aria-label', tr(playing ? 'pause' : 'play'));
   toggle.disabled = !media.canPlayPause;
   $('#media-prev').disabled = !media.canPrev;
   $('#media-next').disabled = !media.canNext;
@@ -226,14 +224,14 @@ function slide(el, dir) {
 
 function renderCalendar(dir) {
   const today = new Date();
-  const wd = today.toLocaleDateString('ru-RU', { weekday: 'long' });
-  $('#wd').textContent = wd[0].toUpperCase() + wd.slice(1);
-  $('#full').textContent = today.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(' г.', '');
+  const fmt = TEXTS.dates;
+  $('#wd').textContent = fmt.weekday(today);
+  $('#full').textContent = fmt.full(today);
   const y = shown.getFullYear(), m = shown.getMonth();
-  $('#month').textContent = MONTHS[m] + (y !== today.getFullYear() ? ' ' + y : '');
+  $('#month').textContent = fmt.month(shown) + (y !== today.getFullYear() ? ' ' + y : '');
 
   const grid = $('#grid');
-  grid.innerHTML = WD.map((d) => `<div class="h">${d}</div>`).join('');
+  grid.innerHTML = fmt.weekHeads.map((d) => `<div class="h">${d}</div>`).join('');
   const first = new Date(y, m, 1);
   const offset = (first.getDay() + 6) % 7; // Monday-first
   const start = new Date(y, m, 1 - offset);
@@ -256,14 +254,16 @@ let state = { taskbarHidden: false, darkStyle: true };
 
 $('#qs-center').innerHTML = ICONS.palette;
 // ---- screen recording: one button; the main process closes this menu before recording starts.
+let recordState = null;
 function renderRecord(st) {
+  recordState = st;
   const b = $('#qs-rec');
   const status = (st && st.status) || 'idle';
   const recording = status === 'recording';
   b.classList.toggle('recording', recording);
   b.classList.toggle('busy', status === 'starting' || status === 'stopping');
   b.innerHTML = recording ? ICONS.stop : ICONS.record;
-  b.title = recording ? 'Остановить запись (Ctrl+Shift+Alt+R)' : 'Запись экрана (Ctrl+Shift+Alt+R)';
+  b.title = tr(recording ? 'recStopKeys' : 'recStartKeys');
 }
 renderRecord(null);
 api.recordState().then(renderRecord).catch(() => {});
@@ -302,9 +302,9 @@ function renderVolume() {
   slider.classList.toggle('muted', v.muted);
   $('#qs-vol').classList.toggle('muted', v.muted);
   $('#qs-vol').innerHTML = v.muted || pct === 0 ? ICONS.volumeMute : ICONS.volume;
-  $('#qs-vol').title = 'Вывод звука (правая кнопка — ' + (v.muted ? 'включить' : 'выключить') + ' звук)';
+  $('#qs-vol').title = tr('soundOutputHint', v.muted);
   $('#am-mute .i').innerHTML = v.muted ? ICONS.volume : ICONS.volumeMute;
-  $('#am-mute .label').textContent = v.muted ? 'Включить звук' : 'Выключить звук';
+  $('#am-mute .label').textContent = tr(v.muted ? 'unmute' : 'mute');
 }
 // At most one update per frame while dragging.
 let volQueued = false;
@@ -354,7 +354,8 @@ function renderDevices(list, box = $('#audio-list'), select = selectDevice) {
     if (!list.length) {
       const none = document.createElement('div');
       none.className = 'none';
-      none.textContent = 'Устройства не найдены';
+      none.dataset.t = 'noDevices';
+      none.textContent = tr('noDevices');
       box.appendChild(none);
     }
     if (before) {
@@ -398,8 +399,8 @@ function renderMic(devices, mic) {
   micMuted = mic.muted;
   $('#mic-mute').hidden = $('#pane-mic .sep').hidden = !mic.available;
   $('#mic-mute .i').innerHTML = mic.muted ? ICONS.mic : ICONS.micOff;
-  $('#mic-mute .label').textContent = mic.muted ? 'Включить микрофон' : 'Выключить микрофон';
-  const text = !mic.available ? '' : (mic.muted ? 'Микрофон выключен. ' : '') + (mic.users.length ? 'Сейчас использует: ' + mic.users.join(', ') : 'Сейчас никто не использует');
+  $('#mic-mute .label').textContent = tr(mic.muted ? 'micOn' : 'micOff');
+  const text = !mic.available ? '' : (mic.muted ? tr('micIsOff') : '') + (mic.users.length ? tr('micUsedBy', mic.users.join(', ')) : tr('micUnused'));
   const el = $('#mic-users');
   if (el.textContent === text) return;
   el.textContent = text;
@@ -434,8 +435,8 @@ function drawProgram(p) {
   s.style.setProperty('--v', pct + '%');
   s.classList.toggle('muted', p.muted);
   p.el.classList.toggle('muted', p.muted);
-  p.el.querySelector('.pct').textContent = p.muted ? 'без звука' : pct + ' %';
-  p.el.querySelector('.p-ico').title = p.muted ? 'Включить звук' : 'Выключить звук';
+  p.el.querySelector('.pct').textContent = p.muted ? tr('muted') : tr('percent', pct);
+  p.el.querySelector('.p-ico').title = tr(p.muted ? 'unmute' : 'mute');
 }
 function addProgram(d) {
   const el = document.createElement('div');
@@ -450,7 +451,7 @@ function addProgram(d) {
   el.querySelector('.n').textContent = d.name;
   el.querySelector('.n').title = d.name;
   const s = el.querySelector('.slider');
-  s.setAttribute('aria-label', 'Громкость: ' + d.name);
+  s.setAttribute('aria-label', tr('volumeOf', d.name));
   const p = { el, level: d.level, muted: d.muted, touched: 0, queued: false };
   s.addEventListener('input', () => {
     p.touched = Date.now();
@@ -501,7 +502,8 @@ function renderPrograms(list) {
   if (!list.length && !none) {
     none = document.createElement('div');
     none.className = 'none';
-    none.textContent = 'Нет программ со звуком';
+    none.dataset.t = 'noPrograms';
+    none.textContent = tr('noPrograms');
     box.appendChild(none);
   } else if (list.length && none) none.remove();
   if (open && box.childElementCount !== had) fitWindow();
@@ -618,17 +620,17 @@ function changeView(from, to, apply) {
 function renderToggles() {
   renderVolume();
   $('#t-taskbar').classList.toggle('on', !state.taskbarHidden);
-  $('#t-taskbar .s').textContent = state.taskbarHidden ? 'Скрыта' : 'Показана';
+  $('#t-taskbar .s').textContent = tr(state.taskbarHidden ? 'taskbarHidden' : 'taskbarShown');
   $('#t-dark').classList.toggle('on', state.darkStyle);
-  $('#t-dark .s').textContent = state.darkStyle ? 'Включён' : 'Выключен';
+  $('#t-dark .s').textContent = tr(state.darkStyle ? 'on' : 'off');
   $('#t-hover').classList.toggle('on', state.focusOnHover);
-  $('#t-hover .s').textContent = state.focusOnHover ? 'Включён' : 'Выключен';
+  $('#t-hover .s').textContent = tr(state.focusOnHover ? 'on' : 'off');
 }
 
-const CONFIRM = {
-  restart: ['Перезапустить компьютер?', 'Все открытые приложения будут закрыты.', 'Перезапустить'],
-  shutdown: ['Выключить компьютер?', 'Все открытые приложения будут закрыты.', 'Выключить'],
-  logout: ['Завершить сеанс?', 'Вы выйдете из учётной записи Windows.', 'Завершить сеанс'],
+const CONFIRM = { // question, what it means, button
+  restart: ['restartAsk', 'appsWillClose', 'restart'],
+  shutdown: ['shutdownAsk', 'appsWillClose', 'shutdown'],
+  logout: ['logoutAsk', 'willSignOut', 'logout'],
 };
 let pending = null;
 
@@ -638,9 +640,9 @@ document.querySelectorAll('#power-menu .item').forEach((b) => {
     if (b.hasAttribute('data-confirm')) {
       pending = act;
       const [q, sub, go] = CONFIRM[act];
-      $('#cf-q').textContent = q;
-      $('#cf-sub').textContent = sub;
-      $('#cf-go').textContent = go;
+      $('#cf-q').textContent = tr(q);
+      $('#cf-sub').textContent = tr(sub);
+      $('#cf-go').textContent = tr(go);
       showView('confirm');
     } else {
       api.system(act);
@@ -686,7 +688,7 @@ if (navigator.getBattery) {
   navigator.getBattery().then((b) => {
     const render = () => {
       const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
-      $('#bat-info').textContent = desktop ? '' : Math.round(b.level * 100) + ' %';
+      $('#bat-info').textContent = desktop ? '' : tr('percent', Math.round(b.level * 100));
     };
     b.addEventListener('levelchange', render);
     render();
@@ -695,7 +697,7 @@ if (navigator.getBattery) {
 
 // ---------------------------------------------------------------- notifications
 // Windows' notification centre, newest first. A click opens the app it came from and removes it;
-// the cross (or a middle click) only removes it; "Очистить" removes them all.
+// the cross (or a middle click) only removes it; "Clear" removes them all.
 const notifList = $('#notif-list');
 const notifIconCache = new Map(); // appId or aumid -> data URL (null: none)
 let notifKey = '';
@@ -703,14 +705,14 @@ const NOTIF_ICON = Math.round(32 * (window.devicePixelRatio || 1));
 
 function timeAgo(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return 'сейчас';
-  if (s < 3600) return Math.floor(s / 60) + ' мин назад';
+  if (s < 60) return tr('now');
+  if (s < 3600) return tr('minutesAgo', Math.floor(s / 60));
   const d = new Date(ms), now = new Date();
-  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const hm = TEXTS.dates.time(d);
   if (d.toDateString() === now.toDateString()) return hm;
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return 'вчера, ' + hm;
-  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + hm;
+  if (d.toDateString() === y.toDateString()) return tr('yesterdayAt', hm);
+  return TEXTS.dates.day(d) + ', ' + hm;
 }
 
 async function notifIcon(n, holder) {
@@ -754,14 +756,15 @@ function notifItem(n) {
   }
   const head = document.createElement('div');
   head.className = 'n-head';
-  const app = document.createElement('span'); app.className = 'n-app'; app.textContent = n.app || 'Уведомление';
+  const app = document.createElement('span'); app.className = 'n-app'; app.textContent = n.app || tr('notification');
   const time = document.createElement('span'); time.className = 'n-time'; time.textContent = timeAgo(n.time); time.dataset.time = n.time;
   head.append(app, time);
   const title = document.createElement('div'); title.className = 'n-title'; title.textContent = n.title || n.app || '';
   const body = document.createElement('div'); body.className = 'n-body'; body.textContent = n.body || '';
   const close = document.createElement('button');
   close.className = 'n-close';
-  close.title = 'Убрать';
+  close.dataset.tTitle = 'dismiss';
+  close.title = tr('dismiss');
   close.innerHTML = ICONS.close;
   close.onclick = (e) => { e.stopPropagation(); dismissNotif(el, n.id); };
   el.append(ico, head, title);
@@ -778,7 +781,9 @@ function dismissNotif(el, id) {
   setTimeout(async () => renderNotifications(await api.dismissNotification(id)), 180);
 }
 
+let notifShown = null;
 function renderNotifications(s) {
+  notifShown = s;
   const items = (s && s.items) || [];
   const key = items.map((n) => n.id).join(',');
   const empty = !items.length;
@@ -787,8 +792,8 @@ function renderNotifications(s) {
   $('#notif-foot').hidden = empty;
   $('#notif-empty-text').textContent = !s ? '' // not read yet (the helper is starting)
     : s.access && s.access !== 'Allowed' && s.access !== 'Unknown'
-    ? 'Нет доступа к уведомлениям (Параметры → Конфиденциальность → Уведомления)'
-    : 'Нет уведомлений';
+    ? tr('noNotifAccess')
+    : tr('noNotifications');
   if (key === notifKey) { // same list: only the times move on
     for (const t of notifList.querySelectorAll('.n-time')) t.textContent = timeAgo(Number(t.dataset.time));
     return;
@@ -809,6 +814,14 @@ $('#notif-clear').onclick = async () => {
   setTimeout(async () => renderNotifications(await api.clearNotifications()), 200);
 };
 api.on('notifications:state', renderNotifications);
+
+// Another language: what is marked in the page has it already (texts.js), the rest is drawn again.
+addEventListener('language', () => {
+  renderCalendar();
+  renderRecord(recordState);
+  renderToggles();
+  renderNotifications(notifShown);
+});
 
 // ---------------------------------------------------------------- show / hide
 // The hidden window's page is still composited (see sleepSoon in overview.js): the player's endless

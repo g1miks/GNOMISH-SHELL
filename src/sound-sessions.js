@@ -3,6 +3,7 @@
 // Loaded in audio-worker.js, not on the shell's main thread: a look at all devices takes some milliseconds.
 const koffi = require('koffi');
 const { listDevices, selectDevice, com } = require('./volume');
+const { tr } = require('./i18n');
 const { N, guid, proto, method, release, withEnumerator, withDefaultDevice, eachDevice, deviceId, PROTOS, CLSCTX_ALL, IID_IAudioEndpointVolume, PLAYBACK, CAPTURE } = com;
 
 const IID_IAudioSessionManager2 = guid('77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F');
@@ -116,7 +117,7 @@ function listPrograms() {
     const p = found.get(key);
     // The session that plays says what the volume is.
     if (p && (p.active || !active)) { p.muted = p.muted && !!muted[0]; return; }
-    found.set(key, { key, name: key === SYSTEM ? 'Системные звуки' : nameOf(exe), exe, level: level[0], muted: !!muted[0] && (!p || p.muted), active });
+    found.set(key, { key, name: key === SYSTEM ? tr('systemSounds') : nameOf(exe), exe, level: level[0], muted: !!muted[0] && (!p || p.muted), active });
   });
   return [...found.values()].sort((a, b) => (a.key === SYSTEM) - (b.key === SYSTEM) || b.active - a.active || a.name.localeCompare(b.name));
 }
@@ -165,7 +166,7 @@ function micState() {
     if (!muted[0]) st.muted = false;
     for (const pid of pids) {
       const exe = exeOf(pid);
-      const name = exe ? nameOf(exe) : 'Программа';
+      const name = exe ? nameOf(exe) : tr('aProgram');
       if (!st.users.includes(name)) st.users.push(name);
     }
   });

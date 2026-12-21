@@ -1,6 +1,7 @@
 // Which wireless mouse and headset are there, when to ask them, and which one of each the bar shows.
 // Windows itself comes from outside (hid.js, bluetooth.js), so that the tests can put another one in its place.
 const models = require('./models');
+const { tr } = require('../i18n');
 const DRIVERS = [models, require('./compx'), require('./razer'), require('./listen'), require('./logitech')];
 const VENDORS = new Set(DRIVERS.flatMap((d) => d.vendors));
 
@@ -16,7 +17,7 @@ const SILENT_AFTER = 3;
 // cannot be asked any more. Its last charge stays in the bar meanwhile, and also across a restart of the shell
 // (saved: what was known when it last ran). Only a receiver that stays away for several checks takes the device out
 // of the bar: one missed look (Windows waking the USB port, the maker's own program holding the receiver) says nothing.
-const UNNAMED = { mouse: 'Беспроводная мышь', headset: 'Беспроводные наушники' };
+const UNNAMED = { mouse: 'unnamedMouse', headset: 'unnamedHeadset' }; // texts.js
 function makeUnits(saved = {}) {
   const units = new Map();
   const shownNow = { mouse: null, headset: null };
@@ -30,7 +31,7 @@ function makeUnits(saved = {}) {
         if (!kind) return null;
         name = saved[kind].name;
       }
-      u = { id, kind, name: name || UNNAMED[kind], level: null, charging: false, off: true, misses: 0, silent: 0, heardAt: 0 };
+      u = { id, kind, name: name || tr(UNNAMED[kind]), level: null, charging: false, off: true, misses: 0, silent: 0, heardAt: 0 };
       const s = saved[kind];
       if (ok(s) && (s.id === id || s.name === u.name)) u.level = s.level;
       units.set(id, u);

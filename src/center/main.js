@@ -1,19 +1,20 @@
-// Gnomish Центр: installs Gnomish Shell on this computer and customises it.
+// Gnomish Center: installs Gnomish Shell on this computer and customises it.
 //
 // Started from the downloadable folder ("Gnomish Setup.exe") it is the installer (and, once the
 // shell is installed, its settings too); started from the installed copy (Start menu "Gnomish
-// Центр", or "Uninstall" in Windows' installed-apps list) it is the settings app of that copy.
+// Center", or "Uninstall" in Windows' installed-apps list) it is the settings app of that copy.
 // Settings are prefs.json, shared with the running shell, which applies every change at once.
 const { app, BrowserWindow, ipcMain, shell, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const prefs = require('../prefs');
 const installer = require('./installer');
+const { tr } = require('../i18n');
 
 const setupMode = !installer.runningInstalled();
-app.setName('Gnomish Центр');
+app.setName('Gnomish Center');
 // Its own profile and single-instance lock (the setup copy and the installed one separately, so
-// the setup can update an installation whose Центр is open: that one is closed for the update).
+// the setup can update an installation whose Center is open: that one is closed for the update).
 app.setPath('userData', path.join(app.getPath('appData'), setupMode ? 'gnomish-setup' : 'gnomish-center'));
 app.setAppUserModelId(installer.AUMID);
 
@@ -37,7 +38,7 @@ function createWindow() {
     frame: false,
     show: false,
     backgroundColor: '#222226',
-    title: 'Gnomish Центр',
+    title: 'Gnomish Center',
     icon,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
@@ -76,9 +77,8 @@ ipcMain.handle('center:info', async () => {
     desktopShortcut: installer.desktopShortcut(),
     accents: prefs.ACCENTS,
     defaults: prefs.DEFAULTS,
-    recordings: path.join(app.getPath('videos'), 'Записи экрана'),
+    recordings: path.join(app.getPath('videos'), tr('recFolder')),
     reducedMotion: false,
-    systemLang: installer.systemLang(),
   };
 });
 
@@ -100,7 +100,7 @@ ipcMain.handle('center:restart', () => guarded(async () => {
 }));
 ipcMain.handle('center:open', (_e, what) => {
   if (what === 'recordings') {
-    const dir = path.join(app.getPath('videos'), 'Записи экрана');
+    const dir = path.join(app.getPath('videos'), tr('recFolder'));
     fs.mkdirSync(dir, { recursive: true });
     return shell.openPath(dir);
   }

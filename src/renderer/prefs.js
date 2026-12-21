@@ -1,4 +1,4 @@
-// The user's customisation (Gnomish Центр, prefs.json), applied to this page and kept current:
+// The user's customisation (Gnomish Center, prefs.json), applied to this page and kept current:
 // the accent colour, the looks, the shell's own animations on/off. window.PREFS holds the values; a 'prefs'
 // event on window tells the page's own script when they change.
 (function () {
@@ -8,6 +8,7 @@
   function apply(p) {
     if (!p) return;
     window.PREFS = p;
+    if (window.TEXTS) TEXTS.set(p.language);
     root.style.setProperty('--accent', p.accentColor);
     root.style.setProperty('--accent-hover', p.accentHover);
     root.classList.toggle('no-motion', !p.animations);

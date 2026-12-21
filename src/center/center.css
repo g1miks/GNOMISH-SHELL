@@ -1,5 +1,5 @@
-/* Gnomish Центр — libadwaita's dark look: a sidebar, boxed lists, pill buttons, and motion that
-   springs a little. Every animation is in CSS so "Анимации" off (html.no-motion, theme.css) and
+/* Gnomish Center — libadwaita's dark look: a sidebar, boxed lists, pill buttons, and motion that
+   springs a little. Every animation is in CSS so "Animations" off (html.no-motion, theme.css) and
    Windows' own "show animations" switch all of it off. */
 
 @property --accent {

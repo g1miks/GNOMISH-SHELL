@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
@@ -394,17 +394,17 @@
 <body>
   <div class="card" id="calendar-panel" hidden>
     <div class="notifications">
-      <div class="notif-empty" id="notif-empty"><span id="bell"></span><span id="notif-empty-text">Нет уведомлений</span></div>
+      <div class="notif-empty" id="notif-empty"><span id="bell"></span><span id="notif-empty-text">No notifications</span></div>
       <div class="notif-list" id="notif-list" hidden></div>
-      <div class="notif-foot" id="notif-foot" hidden><button class="notif-clear" id="notif-clear">Очистить</button></div>
+      <div class="notif-foot" id="notif-foot" hidden><button class="notif-clear" id="notif-clear" data-t="clear">Clear</button></div>
     </div>
     <div class="side">
       <div class="cal stagger">
         <div class="today-head"><div class="wd" id="wd"></div><div class="full" id="full"></div></div>
         <div class="month-nav">
-          <button class="round" id="prev" aria-label="Предыдущий месяц"></button>
+          <button class="round" id="prev" data-t-label="prevMonth" aria-label="Previous month"></button>
           <span id="month"></span>
-          <button class="round" id="next" aria-label="Следующий месяц"></button>
+          <button class="round" id="next" data-t-label="nextMonth" aria-label="Next month"></button>
         </div>
         <div class="grid" id="grid"></div>
       </div>
@@ -430,9 +430,9 @@
               <div class="times"><span id="media-pos">0:00</span><span id="media-dur">0:00</span></div>
             </div>
             <div class="media-controls">
-              <button class="media-btn" id="media-prev" aria-label="Предыдущий трек"></button>
-              <button class="media-btn play" id="media-toggle" aria-label="Воспроизвести"><span class="ic ic-play"></span><span class="ic ic-pause"></span></button>
-              <button class="media-btn" id="media-next" aria-label="Следующий трек"></button>
+              <button class="media-btn" id="media-prev" data-t-label="prevTrack" aria-label="Previous track"></button>
+              <button class="media-btn play" id="media-toggle" aria-label="Play"><span class="ic ic-play"></span><span class="ic ic-pause"></span></button>
+              <button class="media-btn" id="media-next" data-t-label="nextTrack" aria-label="Next track"></button>
             </div>
           </div>
         </div>
@@ -444,31 +444,31 @@
     <div class="qs-top stagger">
       <span class="info" id="bat-info"></span>
       <div class="volume" id="volume-row" hidden>
-        <button class="circle" id="qs-vol" aria-haspopup="true" aria-expanded="false" title="Вывод звука"></button>
-        <input type="range" class="slider" id="vol-slider" min="0" max="100" step="1" value="0" aria-label="Громкость">
+        <button class="circle" id="qs-vol" aria-haspopup="true" aria-expanded="false" title="Sound output"></button>
+        <input type="range" class="slider" id="vol-slider" min="0" max="100" step="1" value="0" data-t-label="volume" aria-label="Volume">
       </div>
       <span class="spacer"></span>
-      <button class="circle" id="qs-rec" title="Запись экрана (Ctrl+Shift+Alt+R)"></button>
-      <button class="circle" id="qs-center" title="Gnomish Центр"></button>
-      <button class="circle" id="qs-lock" title="Заблокировать"></button>
-      <button class="circle" id="qs-power" title="Выключение"></button>
+      <button class="circle" id="qs-rec" title="Record the screen (Ctrl+Shift+Alt+R)"></button>
+      <button class="circle" id="qs-center" data-t-title="center" title="Gnomish Center"></button>
+      <button class="circle" id="qs-lock" data-t-title="lock" title="Lock"></button>
+      <button class="circle" id="qs-power" data-t-title="power" title="Power"></button>
     </div>
 
     <div class="toggles" id="toggles">
-      <button class="toggle" id="t-taskbar"><span class="ico"></span><span><div class="t">Панель задач</div><div class="s"></div></span></button>
-      <button class="toggle" id="t-dark"><span class="ico"></span><span><div class="t">Тёмный стиль</div><div class="s"></div></span></button>
-      <button class="toggle" id="t-hover" title="Окно под мышью становится активным без щелчка"><span class="ico"></span><span><div class="t">Фокус при наведении</div><div class="s"></div></span></button>
-      <button class="toggle" id="t-taskmgr"><span class="ico"></span><span><div class="t">Диспетчер задач</div><div class="s">Открыть</div></span></button>
+      <button class="toggle" id="t-taskbar"><span class="ico"></span><span><div class="t" data-t="taskbar">Taskbar</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-dark"><span class="ico"></span><span><div class="t" data-t="darkStyle">Dark style</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-hover" data-t-title="hoverFocusHint" title="The window under the pointer becomes active without a click"><span class="ico"></span><span><div class="t" data-t="hoverFocus">Focus on hover</div><div class="s"></div></span></button>
+      <button class="toggle" id="t-taskmgr"><span class="ico"></span><span><div class="t" data-t="taskManager">Task Manager</div><div class="s" data-t="open">Open</div></span></button>
     </div>
 
     <div class="submenu" id="audio-menu" hidden>
       <div class="tabs" role="tablist">
-        <button class="tab" role="tab" data-tab="programs">Программы</button>
-        <button class="tab" role="tab" data-tab="out">Вывод звука</button>
-        <button class="tab" role="tab" data-tab="mic">Микрофон</button>
+        <button class="tab" role="tab" data-tab="programs" data-t="programs">Programs</button>
+        <button class="tab" role="tab" data-tab="out" data-t="soundOutput">Sound output</button>
+        <button class="tab" role="tab" data-tab="mic" data-t="microphone">Microphone</button>
       </div>
       <div class="pane" id="pane-out" hidden>
-        <div id="audio-list" role="radiogroup" aria-label="Вывод звука"></div>
+        <div id="audio-list" role="radiogroup" data-t-label="soundOutput" aria-label="Sound output"></div>
         <div class="sep"></div>
         <button class="item" id="am-mute"><span class="i"></span><span class="label"></span></button>
       </div>
@@ -476,7 +476,7 @@
         <div id="program-list"></div>
       </div>
       <div class="pane" id="pane-mic" hidden>
-        <div id="mic-list" role="radiogroup" aria-label="Микрофон"></div>
+        <div id="mic-list" role="radiogroup" data-t-label="microphone" aria-label="Microphone"></div>
         <div id="mic-users"></div>
         <div class="sep"></div>
         <button class="item" id="mic-mute"><span class="i"></span><span class="label"></span></button>
@@ -484,21 +484,22 @@
     </div>
 
     <div class="submenu" id="power-menu" hidden>
-      <div class="head"><span class="ico" id="pm-ico"></span>Выключение</div>
-      <button class="item" data-act="sleep"><span class="i"></span>Ждущий режим</button>
-      <button class="item" data-act="restart" data-confirm><span class="i"></span>Перезапустить…</button>
-      <button class="item" data-act="shutdown" data-confirm><span class="i"></span>Выключить…</button>
-      <button class="item" data-act="logout" data-confirm><span class="i"></span>Завершить сеанс…</button>
-      <button class="item danger" data-act="quit"><span class="i"></span>Закрыть оболочку</button>
+      <div class="head"><span class="ico" id="pm-ico"></span><span data-t="power">Power</span></div>
+      <button class="item" data-act="sleep"><span class="i"></span><span data-t="sleep">Sleep</span></button>
+      <button class="item" data-act="restart" data-confirm><span class="i"></span><span data-t="restartDots">Restart…</span></button>
+      <button class="item" data-act="shutdown" data-confirm><span class="i"></span><span data-t="shutdownDots">Shut down…</span></button>
+      <button class="item" data-act="logout" data-confirm><span class="i"></span><span data-t="logoutDots">Sign out…</span></button>
+      <button class="item danger" data-act="quit"><span class="i"></span><span data-t="quitShell">Close the shell</span></button>
     </div>
 
     <div class="confirm" id="confirm" hidden>
       <div class="q" id="cf-q"></div>
       <div class="sub" id="cf-sub"></div>
-      <div class="row"><button id="cf-cancel">Отмена</button><button class="go" id="cf-go"></button></div>
+      <div class="row"><button id="cf-cancel" data-t="cancel">Cancel</button><button class="go" id="cf-go"></button></div>
     </div>
   </div>
 <script src="icons.js"></script>
+<script src="texts.js"></script>
 <script src="prefs.js"></script>
 <script src="popover.js"></script>
 </body>

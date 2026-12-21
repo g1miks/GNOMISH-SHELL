@@ -5,7 +5,7 @@ const { Worker } = require('worker_threads');
 
 // GNOMISH_LOW_BATTERY: another limit, for tests.
 const FIXED = Number(process.env.GNOMISH_LOW_BATTERY) || 0;
-let low = FIXED || 15;       // set in Gnomish Центр; 0: never said
+let low = FIXED || 15;       // set in Gnomish Center; 0: never said
 const RECOVERED_BY = 10;     // charged this much above it: the next time it runs low is said again
 function setLow(percent) { low = FIXED || percent; }
 

@@ -8,7 +8,7 @@ A GNOME-style desktop for Windows 11: a top bar instead of the taskbar, an overv
 
 <sub>The windows, apps and music in the pictures are made up; the interface is real.</sub>
 
-**The shell's interface is in Russian only for now.** Gnomish Center, its installer and settings app, is in Russian and English.
+The interface is in English; Russian can be chosen in Gnomish Center. Names of apps and devices come from Windows, in its own language.
 
 ## Install
 

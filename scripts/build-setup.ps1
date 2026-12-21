@@ -1,7 +1,7 @@
 ﻿# Builds the downloadable installer of Gnomish Shell:
-#   dist\Gnomish Shell Setup\Gnomish Setup.exe   (run it: Gnomish Центр opens as the installer)
+#   dist\Gnomish Shell Setup\Gnomish Setup.exe   (run it: Gnomish Center opens as the installer)
 #   dist\Gnomish-Shell-Setup-<version>.zip       (the same folder, zipped, to copy to another PC)
-# As with build-app.ps1, the Electron binary is only renamed, never edited. Gnomish Центр copies
+# As with build-app.ps1, the Electron binary is only renamed, never edited. Gnomish Center copies
 # this runtime and the app files to %LOCALAPPDATA%\Programs\Gnomish Shell when installing.
 param([switch]$NoZip)
 $ErrorActionPreference = 'Stop'
@@ -34,16 +34,17 @@ Copy-Item (Join-Path $root 'node_modules\koffi') (Join-Path $app 'node_modules')
 Copy-Item (Join-Path $root 'node_modules\@koromix\koffi-win32-x64') (Join-Path $app 'node_modules\@koromix') -Recurse
 
 $readme = @"
-Gnomish Shell $version — оболочка в стиле GNOME для Windows
+Gnomish Shell $version - a GNOME-style shell for Windows
 
-Установка: запустите «Gnomish Setup.exe» и следуйте шагам.
-Права администратора не нужны: программа ставится в %LOCALAPPDATA%\Programs\Gnomish Shell.
+To install: run "Gnomish Setup.exe" and follow the steps.
+No administrator rights are needed: it goes to %LOCALAPPDATA%\Programs\Gnomish Shell.
+The language (English or Russian) is chosen at the top left of the installer.
 
-После установки настройки (цвета, часы, запись экрана, автозапуск, удаление) —
-в меню «Пуск» → Gnomish Shell → Gnomish Центр.
-Удалить можно там же или в «Параметры → Приложения → Установленные приложения».
+After that the settings (colors, clock, screen recording, autostart, removal) are in
+the Start menu -> Gnomish Shell -> Gnomish Center.
+You can also remove it in Settings -> Apps -> Installed apps.
 "@
-[IO.File]::WriteAllText((Join-Path $out 'Прочтите.txt'), $readme, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllText((Join-Path $out 'Read me.txt'), $readme, (New-Object Text.UTF8Encoding $true))
 
 $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Output ("Built: {0} ({1:N0} MB)" -f (Join-Path $out 'Gnomish Setup.exe'), ($size / 1MB))

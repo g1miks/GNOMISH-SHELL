@@ -17,6 +17,7 @@ const media = require('./media');
 const notifications = require('./notifications');
 const recorder = require('./recorder');
 const prefs = require('./prefs');
+const { tr } = require('./i18n');
 const corner = require('./corner');
 
 const BAR_H = 32;
@@ -1185,8 +1186,8 @@ function warnLowCharge(what, d) {
   slog('low charge:', what, d.level + '%');
   notice.show(bar.bounds(), {
     icon: what === 'mouse' ? 'mouse' : 'headphones',
-    title: (what === 'mouse' ? 'Мышь разряжается: ' : 'Наушники разряжаются: ') + d.level + ' %',
-    text: d.name + ' — пора поставить на зарядку',
+    title: tr(what === 'mouse' ? 'mouseLow' : 'headsetLow', d.level),
+    text: tr('timeToCharge', d.name),
   }, baseWindowOptions);
 }
 ipcMain.handle('battery:get', () => battery.get());
@@ -1410,7 +1411,7 @@ ipcMain.handle('system:action', async (_e, action) => {
       if (err) console.error('Task Manager did not start:', err);
       return !err;
     }
-    // Gnomish Центр: the same program with --center; when it is open already, that window comes forward.
+    // Gnomish Center: the same program with --center; when it is open already, that window comes forward.
     // ShellExecute, as for the guardian: the shell could not finish quitting while a libuv child is open.
     case 'center': {
       closePopover({ restore: false });
@@ -1505,8 +1506,8 @@ function restoreTaskbar() {
   taskbarHidden = false;
 }
 
-// ---------------------------------------------------------------- customisation (Gnomish Центр)
-// prefs.json is shared with Gnomish Центр: a change made there is applied here at once, and the
+// ---------------------------------------------------------------- customisation (Gnomish Center)
+// prefs.json is shared with Gnomish Center: a change made there is applied here at once, and the
 // quick-settings toggles write theirs back so the app shows them too.
 let prefsNow = prefs.read();
 const pagePrefs = () => prefs.forPage(prefsNow);
@@ -1529,6 +1530,7 @@ function savePref(patch) {
 }
 function onPrefsChanged(next) {
   if (quitting) return;
+  const spoke = prefsNow.language;
   prefsNow = next;
   dlog('prefs changed', JSON.stringify(next));
   if (next.hideTaskbar !== settings.hideTaskbar) {
@@ -1546,6 +1548,10 @@ function onPrefsChanged(next) {
   syncCorner();
   toBars('prefs:changed', pagePrefs());
   for (const w of [overview, popover]) if (alive(w)) w.webContents.send('prefs:changed', pagePrefs());
+  if (next.language !== spoke) {
+    apps.relabel();
+    if (alive(overview)) overview.webContents.send('apps:ready'); // the list again: the names, and their order
+  }
 }
 ipcMain.handle('prefs:get', () => pagePrefs());
 
@@ -1693,7 +1699,7 @@ app.whenReady().then(async () => {
   for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, forgetPlaces); // before anyone else hears of it
   health.startHealth(() => app.getAppMetrics(), () => ({ thumbs: thumbCache.size, bars: bars.size, barAway: mainBar ? mainBar.away : false, overviewOpen }));
   loadSettings();
-  // The two toggles that are also in quick settings live in prefs.json since Gnomish Центр;
+  // The two toggles that are also in quick settings live in prefs.json since Gnomish Center;
   // the first start after that takes them over from settings.json.
   if (!prefs.exists()) savePref({ hideTaskbar: settings.hideTaskbar, focusOnHover: settings.focusOnHover });
   prefsNow = prefs.read();

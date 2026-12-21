@@ -1,5 +1,5 @@
-// Gnomish Центр, the page: the installer wizard and the settings pages, in Russian or English
-// (i18n.js). The language follows Windows until it is picked in the app; switching it redraws
+// Gnomish Center, the page: the installer wizard and the settings pages, in English or Russian
+// (i18n.js). The language is the shell's too; switching it redraws
 // what is on screen in place.
 const api = window.center;
 const $ = (s, r = document) => r.querySelector(s);
@@ -23,15 +23,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
 // ---------------------------------------------------------------- language
-const LANGS = [['ru', 'Русский', 'RU'], ['en', 'English', 'EN']];
-let LANG = 'ru';
+const LANGS = [['en', 'English', 'EN'], ['ru', 'Русский', 'RU']];
+let LANG = 'en';
 function t(key, ...args) {
-  const v = (I18N[LANG] && I18N[LANG][key]) ?? I18N.ru[key];
+  const v = (I18N[LANG] && I18N[LANG][key]) ?? I18N.en[key];
   return typeof v === 'function' ? v(...args) : v;
 }
 // A text with bold parts (B(...) in i18n.js) as nodes.
 const rich = (parts) => parts.map((p) => (typeof p === 'object' && p ? h('b', {}, p.bold) : p));
-const wantedLang = () => P.language || (info && info.systemLang) || 'ru';
+const wantedLang = () => P.language;
+const percent = (n) => TEXTS.text(LANG, 'percent', n);
 
 // ---------------------------------------------------------------- icons (16px, Adwaita-like)
 const S = (body) => `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -206,14 +207,10 @@ function segmented(options, get, set, cls = '') {
 const langSegmented = (short, cls) => segmented(LANGS.map(([code, name, abbr]) => [code, short ? abbr : name]), () => LANG, (v) => setPref('language', v), cls);
 
 // ---------------------------------------------------------------- the live desktop preview
-// The shell's own clock is Russian, so the preview's is too.
-const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
-const dayFmt = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
-const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const secFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function clockText(now = new Date()) {
-  const date = [P.clockWeekday ? dayFmt.format(now) : '', P.clockDate ? dateFmt.format(now) : ''].filter(Boolean).join(' ');
-  return { date, time: P.clockSeconds ? secFmt.format(now) : timeFmt.format(now) };
+  const fmt = TEXTS.datesIn(LANG); // as on the shell's own clock
+  const date = [P.clockWeekday ? fmt.weekdayShort(now) : '', P.clockDate ? fmt.day(now) : ''].filter(Boolean).join(' ');
+  return { date, time: P.clockSeconds ? fmt.seconds(now) : fmt.time(now) };
 }
 
 // A small picture of the shell that wears the chosen looks. With `links` its parts lead to their settings.
@@ -331,7 +328,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dialogBusy) clos
 const CHECK = '<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="11"/><path d="m6.6 11.4 3 3 5.8-6.2"/></svg>';
 function progressView(tasks) {
   const fill = h('div', { class: 'fill' });
-  const pct = h('span', {}, '0 %');
+  const pct = h('span', {}, percent(0));
   const file = h('span', { class: 'file' }, '');
   const items = new Map();
   const list = h('ul', { class: 'tasks' }, ...tasks.map(([id, label]) => {
@@ -357,13 +354,13 @@ function progressView(tasks) {
     if (!finished.has(step)) sum += weights[step] * fraction;
     shown = Math.max(shown, sum / total);
     fill.style.width = (shown * 100).toFixed(1) + '%';
-    pct.textContent = Math.floor(shown * 100) + ' %';
+    pct.textContent = percent(Math.floor(shown * 100));
     if (detail !== undefined) file.textContent = detail;
   };
   el.finish = () => {
     for (const li of items.values()) li.className = 'done';
     fill.style.width = '100%';
-    pct.textContent = '100 %';
+    pct.textContent = percent(100);
     file.textContent = '';
   };
   return el;
@@ -567,7 +564,7 @@ const PAGE = {
         switchRow({ title: t('date'), key: 'clockDate' }),
         switchRow({ title: t('seconds'), key: 'clockSeconds' })),
       group(t('charge'), null,
-        choiceRow('lowCharge', [[0, t('never')], [10, '10 %'], [15, '15 %'], [20, '20 %'], [30, '30 %']], { title: t('lowCharge'), sub: t('lowChargeSub') })),
+        choiceRow('lowCharge', [[0, t('never')], ...[10, 15, 20, 30].map((n) => [n, percent(n)])], { title: t('lowCharge'), sub: t('lowChargeSub') })),
     ],
   }),
   overview: () => ({

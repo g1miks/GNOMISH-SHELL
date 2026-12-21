@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
@@ -13,7 +13,7 @@
     padding: 0 6px;
     font-weight: 700;
   }
-  /* The clock's place (Gnomish Центр): next to the overview button, or next to the icons. */
+  /* The clock's place (Gnomish Center): next to the overview button, or next to the icons. */
   html[data-clock="left"] body { grid-template-columns: auto auto 1fr; }
   html[data-clock="right"] body { grid-template-columns: 1fr auto auto; }
   .left { justify-self: start; }
@@ -173,7 +173,7 @@
 <body>
   <div id="hot-corner" hidden></div>
   <div class="left">
-    <button class="panel-button" id="activities" aria-label="Обзор"><span class="dot"></span><span class="pill"></span></button>
+    <button class="panel-button" id="activities" data-t-label="overview" aria-label="Overview"><span class="dot"></span><span class="pill"></span></button>
   </div>
   <div class="center">
     <button class="panel-button" id="clock"><span class="date"></span><span class="time"></span></button>
@@ -186,7 +186,7 @@
       <button class="charge panel-button" id="charge-mouse" hidden></button>
       <button class="charge panel-button" id="charge-headset" hidden></button>
     </div>
-    <button class="panel-button" id="status" aria-label="Системное меню">
+    <button class="panel-button" id="status" data-t-label="systemMenu" aria-label="System menu">
       <span id="net"></span>
       <span id="vol"></span>
       <span id="bat" hidden></span>
@@ -194,6 +194,7 @@
     </button>
   </div>
 <script src="icons.js"></script>
+<script src="texts.js"></script>
 <script src="prefs.js"></script>
 <script src="topbar.js"></script>
 </body>

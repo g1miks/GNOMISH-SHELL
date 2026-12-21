@@ -1,4 +1,4 @@
-// Customisation shared by the shell and Gnomish Центр (the installer + settings app):
+// Customisation shared by the shell and Gnomish Center (the installer + settings app):
 // %APPDATA%\gnomish-shell\prefs.json. Either side may write it (whole file, atomically: written next
 // to it and renamed over it); both watch it, so a change made in one shows up in the other at once.
 const fs = require('fs');
@@ -23,9 +23,9 @@ const DEFAULTS = {
   barStyle: 'black',     // the top bar: black, gray, accent (a dark shade of the accent colour)
   menuStyle: 'gray',     // menus, calendar, messages: gray, black
   overviewStyle: 'gray', // behind the overview: gray, black, accent
-  language: '',          // Gnomish Центр's language: '' follows Windows, or 'ru' / 'en'
+  language: 'en',        // of the shell and Gnomish Center: 'en' / 'ru'
   animations: true,      // the shell's own motion; Windows' "show animations" off still wins
-  clockWeekday: false,   // "чт 3 дек. 19:01"
+  clockWeekday: false,   // "Thu Dec 3 19:01"
   clockDate: true,
   clockSeconds: false,
   clockPosition: 'center', // left, center, right
@@ -57,7 +57,7 @@ const CHOICES = {
   gridSize: ['small', 'medium', 'large'],
   lowCharge: [0, 10, 15, 20, 30],
   recordFps: [24, 30, 60],
-  language: ['', 'ru', 'en'],
+  language: ['en', 'ru'],
 };
 
 function appData() {
@@ -151,7 +151,7 @@ function readable(hex) {
   return '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 const accentColor = (p) => (p.accent === 'custom' ? readable(p.accentCustom) : ACCENTS[p.accent]);
-// What the pages (the shell's and Gnomish Центр's) get.
+// What the pages (the shell's and Gnomish Center's) get.
 const forPage = (p) => ({ ...p, accentColor: accentColor(p), accentHover: lighten(accentColor(p)) });
 
 module.exports = { ACCENTS, DEFAULTS, CHOICES, file, exists, read, write, watch, forPage };

@@ -1,5 +1,5 @@
 // Screen recording ("screencast"), as in GNOME: the primary screen together with the sound the
-// computer plays, saved as a video to Videos\Записи экрана. Capturing and encoding happen in a
+// computer plays, saved as a video to Videos\Screen Recordings. Capturing and encoding happen in a
 // hidden page (Chromium's MediaRecorder, renderer/recorder.js); every second it hands over what it
 // has encoded and that is appended to the file here, so a long recording never piles up in memory.
 //
@@ -9,6 +9,7 @@
 const { BrowserWindow, desktopCapturer, screen, app, ipcMain, shell, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { tr } = require('./i18n');
 
 const SHOW_RESULT_MS = 5000;
 const START_TIMEOUT_MS = 10000;
@@ -47,11 +48,11 @@ function setState(next) {
   for (const fn of listeners) { try { fn(state); } catch (e) { console.error(e); } }
 }
 
-function folder() { return path.join(app.getPath('videos'), 'Записи экрана'); }
+function folder() { return path.join(app.getPath('videos'), tr('recFolder')); }
 function fileName(ext) {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
-  return `Запись экрана от ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
+  return tr('recFile', `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`) + '.' + ext;
 }
 
 let log = () => {};
@@ -68,9 +69,9 @@ function init(preload, logFn) {
       fs.mkdirSync(folder(), { recursive: true });
       file = path.join(folder(), fileName(ext === 'mp4' ? 'mp4' : 'webm'));
       out = fs.createWriteStream(file);
-      out.on('error', (err) => fail('Не удалось сохранить запись', err));
+      out.on('error', (err) => fail(tr('recCannotSave'), err));
     } catch (err) {
-      return fail('Не удалось сохранить запись', err);
+      return fail(tr('recCannotSave'), err);
     }
     setState({ status: 'recording', startedAt: Date.now(), file });
   });
@@ -85,7 +86,7 @@ function init(preload, logFn) {
   });
 
   ipcMain.on('rec:failed', (e, message) => {
-    if (fromPage(e)) fail('Не удалось начать запись', new Error(message));
+    if (fromPage(e)) fail(tr('recCannotStart'), new Error(message));
   });
 }
 
@@ -109,11 +110,11 @@ async function start() {
     if (dropped()) return; // its page is closed already
     const { width, height } = primary.size;
     const k = primary.scaleFactor;
-    const p = require('./prefs').read(); // frame rate and sound, as set in Gnomish Центр
+    const p = require('./prefs').read(); // frame rate and sound, as set in Gnomish Center
     page.webContents.send('rec:start', { width: Math.round(width * k), height: Math.round(height * k), fps: p.recordFps, audio: p.recordAudio });
-    startTimer = setTimeout(() => fail('Не удалось начать запись', new Error('recorder did not start')), START_TIMEOUT_MS);
+    startTimer = setTimeout(() => fail(tr('recCannotStart'), new Error('recorder did not start')), START_TIMEOUT_MS);
   } catch (err) {
-    if (!dropped()) fail('Не удалось начать запись', err);
+    if (!dropped()) fail(tr('recCannotStart'), err);
   }
 }
 
@@ -150,7 +151,7 @@ function finish() {
     try { ok = !!saved && fs.statSync(saved).size > 0; } catch { /* missing */ }
     if (!ok) {
       if (saved) fs.rm(saved, { force: true }, () => {});
-      return fail('Запись пуста', new Error('no data'));
+      return fail(tr('recEmpty'), new Error('no data'));
     }
     settle({ status: 'saved', file: saved });
   };

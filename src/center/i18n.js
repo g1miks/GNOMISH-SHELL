@@ -1,4 +1,4 @@
-// Gnomish Центр's texts in Russian and English. A value is a string, or a function of the
+// Gnomish Center's texts in English and Russian. A value is a string, or a function of the
 // values it shows; B(x) marks a part shown in bold.
 (function () {
   const B = (s) => ({ bold: String(s) });
@@ -50,7 +50,7 @@
     accentTitle: 'Акцентный цвет', 
     animSub: 'В «Обзоре», меню и на панели',
     winAnim: 'Анимации выключены в Windows', winAnimSub: 'Пока это так, оболочка их тоже не показывает',
-    languageRow: 'Язык интерфейса', languageSub: 'Только Gnomish Центр: сама оболочка пока на русском',
+    languageRow: 'Язык интерфейса', languageSub: 'Оболочка и Gnomish Центр',
 
     clock: 'Часы', weekday: 'День недели', date: 'Дата', seconds: 'Секунды',
     hotCorner: 'Горячий угол', hotCornerSub: 'Толкните мышь в левый верхний угол, и откроется «Обзор»',
@@ -145,7 +145,7 @@
     accentTitle: 'Accent color', 
     animSub: 'In the overview, menus and the top bar',
     winAnim: 'Animations are off in Windows', winAnimSub: 'Until they are on, the shell does not show them either',
-    languageRow: 'Interface language', languageSub: 'Gnomish Center only: the shell itself is in Russian for now',
+    languageRow: 'Interface language', languageSub: 'The shell and Gnomish Center',
 
     clock: 'Clock', weekday: 'Day of the week', date: 'Date', seconds: 'Seconds',
     hotCorner: 'Hot corner', hotCornerSub: 'Push the pointer into the top-left corner to open the overview',
