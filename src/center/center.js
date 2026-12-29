@@ -175,8 +175,8 @@ function tileRow(key, options, title) {
 }
 // The bar's icons in a row, as they stand on the bar; a click hides one or brings it back.
 function iconToggles() {
-  return h('div', { class: 'toggles', 'data-key': 'icons' }, ...[['showMic', I.mic], ['showMouse', I.mouse], ['showHeadset', I.headphones], ['showNetwork', I.wifi], ['showVolume', I.volume]].map(([key, icon]) => {
-    const b = h('button', { class: 'toggle', 'data-pref': key, title: key === 'showMic' ? t('showMicSub') : null, onclick: () => setPref(key, !P[key]) }, h('span', { class: 'ic', html: icon }), h('span', {}, t(key)));
+  return h('div', { class: 'toggles', 'data-key': 'icons' }, ...[['showMic', I.mic], ['showMouse', I.mouse], ['showHeadset', I.headphones], ['showLayout', I.keyboard], ['showNetwork', I.wifi], ['showVolume', I.volume]].map(([key, icon]) => {
+    const b = h('button', { class: 'toggle', 'data-pref': key, title: key === 'showMic' ? t('showMicSub') : key === 'showLayout' ? t('showLayoutSub') : null, onclick: () => setPref(key, !P[key]) }, h('span', { class: 'ic', html: icon }), h('span', {}, t(key)));
     return bind(b, () => b.setAttribute('aria-pressed', String(!!P[key])));
   }));
 }
@@ -227,7 +227,7 @@ function preview({ barOnly = false, island = false, menu = true, links = false }
     h('div', { class: 'pv-act' }, h('i'), h('i')),
     h('div', { class: 'pv-center' }, clock, isl),
     h('div', { class: 'pv-icons', ...go('panel:icons', 'goIcons') },
-      ...[['showMic', I.mic], ['showMouse', I.mouse], ['showHeadset', I.headphones], ['showNetwork', I.wifi], ['showVolume', I.volume], [null, I.power]].map(([key, icon]) => {
+      ...[['showMic', I.mic], ['showMouse', I.mouse], ['showHeadset', I.headphones], ['showLayout', I.keyboard], ['showNetwork', I.wifi], ['showVolume', I.volume], [null, I.power]].map(([key, icon]) => {
         const i = h('span', { html: icon });
         return key ? bind(i, () => i.classList.toggle('off', !P[key])) : i;
       })));
@@ -856,7 +856,7 @@ function relocalize() {
 
 // ---------------------------------------------------------------- back to the default look
 const LOOKS = ['accent', 'barStyle', 'menuStyle', 'overviewStyle', 'animations', 'clockWeekday', 'clockDate', 'clockSeconds', 'clockPosition',
-  'showMouse', 'showHeadset', 'showMic', 'showNetwork', 'showVolume', 'workspaces', 'livePreviews', 'altTab', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
+  'showMouse', 'showHeadset', 'showMic', 'showLayout', 'showNetwork', 'showVolume', 'workspaces', 'livePreviews', 'altTab', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
 function confirmReset() {
   openDialog(h('div', { 'data-dialog': 'reset' },
     h('h2', {}, t('resetAsk')),

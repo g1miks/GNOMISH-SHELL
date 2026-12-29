@@ -32,6 +32,7 @@ const DEFAULTS = {
   showMouse: true,       // what the top bar shows: charge of the mouse and the headset, the microphone in use...
   showHeadset: true,
   showMic: true,
+  showLayout: true,      // the flag of the keyboard layout, with two of them or more
   showNetwork: true,
   showVolume: true,
   dockSize: 'medium',    // small, medium, large

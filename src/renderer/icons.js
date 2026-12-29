@@ -23,6 +23,7 @@
     // The bar's own: the capsule fills from below with the sound (.fill is moved by topbar.js).
     micLive: S('<clipPath id="mic-capsule"><rect x="4.8" y="0.6" width="6.4" height="9.6" rx="3.2"/></clipPath><g clip-path="url(#mic-capsule)" fill="currentColor" stroke="none"><rect x="4.8" y="0.6" width="6.4" height="9.6" opacity=".35"/><rect class="fill" x="4.8" y="0.6" width="6.4" height="9.6"/></g><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.2"/>'),
     micOff: S('<g opacity=".55"><rect x="5.6" y="1.4" width="4.8" height="8" rx="2.4" fill="currentColor"/><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.2"/></g><path d="m2.2 2.2 11.6 11.6"/>'),
+    keyboard: S('<rect x="1.2" y="3.6" width="13.6" height="8.8" rx="1.8"/><path d="M4 6.4h0M6.7 6.4h0M9.3 6.4h0M12 6.4h0M5.2 9.6h5.6"/>'),
     mouse: S('<rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M8 4.4v2.4"/>'),
     bolt: F('<path d="M9.2 1.2 3.4 9h3.8l-.6 5.8L12.6 7H8.6z"/>'),
     display: S('<rect x="1.6" y="2.4" width="12.8" height="8.8" rx="1.6"/><path d="M5.4 14h5.2M8 11.4V14"/>'),

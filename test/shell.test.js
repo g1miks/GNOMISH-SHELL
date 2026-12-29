@@ -40,6 +40,25 @@ test('Start opened: by Ctrl+Esc it stays, by a Win the hook missed it does not',
   assert.equal(whyStartOpened(wrap, stamp(wrap - 300), stamp(wrap - 90000)), 'late');
 });
 
+test('keyboard layout: the flag of its country, two letters where there is none', () => {
+  const { FLAGS, region, flag } = require('../src/renderer/flags');
+  assert.equal(region('ru-RU'), 'RU');
+  assert.equal(region('sr-Latn-RS'), 'RS');
+  assert.equal(region('uk'), 'UA');
+  assert.match(flag('en-US'), /^<svg class="flag"/);
+  assert.match(flag('ar-SA'), />AR</);
+  assert.match(flag('<b>'), />B<|>\?</); // nothing of it gets into the page as it is
+  assert.match(flag(''), />\?</);
+  for (const [k, body] of Object.entries(FLAGS)) assert.doesNotMatch(body, /NaN|undefined/, k);
+});
+test('keyboard layout: the language counts, the keyboard only where Windows has no number for it', { skip: process.platform !== 'win32' }, () => {
+  const { langId } = require('../src/layout');
+  assert.equal(langId(0x04190419), 0x0419);
+  assert.equal(langId(0x04090419), 0x0419); // Russian typed on a US keyboard: as Windows shows it
+  assert.equal(langId(0x04192000), 0x0419); // ru-KZ
+  assert.equal(langId(-0x0ffefbf7), 0x0409); // f0010409, sign-extended: US-International
+});
+
 test('processes: this one is found, with its file and command line', { skip: process.platform !== 'win32' }, () => {
   const processes = require('../src/processes');
   const me = processes.byName([path.basename(process.execPath).toLowerCase()]).find((p) => p.pid === process.pid);

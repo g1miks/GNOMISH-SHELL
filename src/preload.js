@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('shellApi', {
   resizePopover: invoke('popover:resize'),
   system: invoke('system:action'),
   trayToggle: invoke('tray:toggle'),
+  getLayout: invoke('layout:get'),
+  nextLayout: invoke('layout:next'),
   getNetwork: invoke('net:get'),
   wifiState: invoke('wifi:state'),
   wifiJoin: invoke('wifi:join'),
@@ -75,7 +77,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   on: (channel, fn) => {
     const allowed = ['bar:away', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
-      'battery:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
+      'battery:state', 'layout:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
       'desks:state', 'overview:desks', 'overview:step', 'overview:front',
       'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:shutting', 'switcher:remove', 'switcher:close'];
     if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);

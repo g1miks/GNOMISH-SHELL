@@ -367,7 +367,7 @@ html[data-menus="black"] { --menu-bg: #141416; --menu-off: #2b2b2f; }
 .pic[data-kind="clockPosition"][data-v="right"] i:nth-child(3) { left: 58px; }
 
 /* ------------------------------------------------------------ the bar's icons, on or off */
-.toggles { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 8px; }
+.toggles { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 8px; }
 .toggle { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 74px; padding: 8px 4px; border-radius: 9px; font-size: 12.5px; text-align: center; background: rgba(255, 255, 255, 0.1); transition: background 150ms, color 150ms; }
 .toggle:hover { background: rgba(255, 255, 255, 0.15); }
 .toggle .ic { position: relative; }

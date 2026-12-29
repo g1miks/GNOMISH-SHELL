@@ -175,6 +175,33 @@ api.getMic().then(renderMic).catch(() => {});
 api.on('battery:state', renderCharges);
 api.getBatteries().then(renderCharges).catch(() => {});
 
+// The flag of the keyboard layout (main process: layout.js), with two of them or more.
+let layout = null, layoutShown = null;
+const languageName = (locale) => {
+  const word = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'language' }).of(locale.split('-')[0]) || locale;
+  return word[0].toUpperCase() + word.slice(1);
+};
+function renderLayout(st) {
+  layout = st;
+  const el = $('#layout');
+  el.hidden = !st || !shown('showLayout');
+  if (el.hidden) { layoutShown = null; return; }
+  const now = st.list[st.at], next = st.list[(st.at + 1) % st.list.length];
+  if (now !== layoutShown) {
+    el.innerHTML = '<span class="wave' + (layoutShown ? ' swap' : '') + '">' + FLAG.flag(now) + '</span>';
+    layoutShown = now;
+  }
+  const name = languageName(now);
+  el.tipView = { icon: FLAG.flag(now), name, sub: tr('tipLayoutClick', languageName(next)) };
+  el.title = tr('layoutTitle', name);
+  el.setAttribute('aria-label', el.title);
+}
+$('#layout').addEventListener('click', () => api.nextLayout());
+api.on('layout:state', renderLayout);
+addEventListener('prefs', () => renderLayout(layout));
+addEventListener('language', () => renderLayout(layout));
+api.getLayout().then(renderLayout).catch(() => {});
+
 if (navigator.getBattery) {
   navigator.getBattery().then((b) => {
     const render = () => {

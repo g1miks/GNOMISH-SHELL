@@ -97,6 +97,7 @@ const ANSWERS = {
   'prefs:get': () => prefs.forPage(look), 'prefs:set': (_e, p) => { look = { ...look, ...p }; return prefs.forPage(look); },
   'apps:list': () => APPS.map(({ icon: _i, ...a }) => a), 'apps:icon': (_e, id) => iconOf(id), 'favorites:get': () => ['browser', 'files', 'code', 'music', 'mail', 'notes', 'terminal'],
   'wallpaper:get': () => ({ kind: 'image', url: svgUrl(WALL), poster: null }), 'net:get': () => ({ kind: 'wifi', name: 'Network' }), 'volume:get': () => ({ on: true }), 'mic:get': () => mic, 'mic:devices': () => ({ devices: [], mic }),
+  'layout:get': () => ({ list: ['en-US', 'ru-RU'], at: 0 }), 'layout:next': () => null,
   'desks:get': () => ({ n: DESKS.ids.length, at: DESKS.ids.indexOf(DESKS.current) }),
   'battery:get': () => ({ mouse: { name: 'Mouse', level: 80, charging: false, off: false }, headset: { name: 'Headphones', level: 65, charging: false, off: false } }), 'audio:devices': () => devices,
   'programs:list': () => [['music', 0.7], ['browser', 1], ['games', 0.35]].map(([id, level]) => ({ key: id, name: APPS.find((a) => a.id === id).name, level, muted: false })), 'programs:icon': (_e, key) => iconOf(key),

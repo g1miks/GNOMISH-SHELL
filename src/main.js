@@ -11,6 +11,7 @@ const wallpaper = require('./wallpaper');
 const volume = require('./volume');
 const audio = require('./audio');
 const network = require('./network');
+const layout = require('./layout');
 const wifi = require('./wifi');
 const battery = require('./battery');
 const notice = require('./notice');
@@ -1522,6 +1523,16 @@ ipcMain.handle('favorites:set', (_e, ids) => {
 
 // How the internet is reached (cable / Wi-Fi / none), for the top bar's network icon.
 ipcMain.handle('net:get', () => network.connection());
+// The flag of the keyboard layout (layout.js); a click on it goes to the next one.
+const LAYOUT_CHECK_MS = 100;
+function watchLayout() {
+  if (quitting || !prefsNow.showLayout || [...bars.values()].every((b) => b.away)) return;
+  if (!layout.look()) return;
+  toBars('layout:state', layout.state());
+  dlog('keyboard layout', JSON.stringify(layout.state()));
+}
+ipcMain.handle('layout:get', () => layout.state());
+ipcMain.handle('layout:next', () => layout.next());
 // Wi-Fi in quick settings (wifi.js). Asked for the list of networks the first time, Windows may put a question
 // about location: only when the user opens that list, not for the name on the button.
 ipcMain.handle('wifi:state', async (_e, o) => {
@@ -2233,6 +2244,7 @@ app.whenReady().then(async () => {
   screen.on('display-removed', () => displaysChanged('removed'));
   setInterval(() => health.timed('sync bar (timer)', syncBars), 1000);
   setInterval(() => health.timed('cover check', watchCover), COVER_CHECK_MS);
+  setInterval(() => health.timed('keyboard layout', watchLayout), LAYOUT_CHECK_MS);
   win32.watchWindows((kind, hwnd) => health.timed('window event ' + kind, () => onWindowEvent(kind, hwnd)));
   setInterval(() => {
     if (quitting || overviewOpen || !alive(topbar) || fgFullscreen) return; // overview / fullscreen app
