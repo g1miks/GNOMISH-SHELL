@@ -695,18 +695,26 @@ function topWindowIsFullscreen(mon, excludeHwnds = [], above = 0) {
   EnumWindows((h) => {
     h = Number(h);
     if (h === above) return false;
+    // "Show desktop" (Win+D) minimizes nothing: it lays the desktop over the windows. A game under it is out of
+    // sight; counting it sent the bar away, and each menu of the desktop brought it back and away again.
+    if (isDesktop(h) && covers(h, mon)) return false;
     if (excludeHwnds.includes(h) || !isTaskWindow(h) || IsIconic(h)) return true;
     const ex = Number(GetWindowLongPtrW(h, GWL_EXSTYLE));
     if (ex & WS_EX_TRANSPARENT || DESKTOP_CLASSES.has(className(h))) return true;
     const r = {};
     if (DwmGetWindowRect(h, DWMWA_EXTENDED_FRAME_BOUNDS, r, koffi.sizeof(RECT)) !== 0 && !GetWindowRect(h, r)) return true;
     if (!overlaps(r, mon)) return true;
-    const covers = r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
-    if (!covers && (ex & WS_EX_TOPMOST)) return true;
-    verdict = covers && !(IsZoomed(h) && (Number(GetWindowLongPtrW(h, GWL_STYLE)) & WS_CAPTION) === WS_CAPTION);
+    const whole = r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
+    if (!whole && (ex & WS_EX_TOPMOST)) return true;
+    verdict = whole && !(IsZoomed(h) && (Number(GetWindowLongPtrW(h, GWL_STYLE)) & WS_CAPTION) === WS_CAPTION);
     return false;
   }, 0);
   return verdict;
+}
+const isDesktop = (h) => /^(Progman|WorkerW)$/.test(className(h)) && !!IsWindowVisible(h) && !isCloaked(h);
+function covers(hwnd, mon) {
+  const r = {};
+  return !!GetWindowRect(hwnd, r) && r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
 }
 const WS_EX_TOPMOST = 0x8;
 // More than the edge of a window reaching over from the monitor next to it.
