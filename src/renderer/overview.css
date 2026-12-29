@@ -1,5 +1,7 @@
 html.asleep body { display: none; } /* closed: nothing to paint (see sleepSoon in overview.js) */
-body { background: transparent; --open-ms: 340ms; --close-ms: 230ms; --dash-icon: 50px; --app-icon: 72px; }
+/* --glide: for what crosses the screen. It gathers speed first: with --ease-out a full-screen window went a fifth
+   of its way in the first 16 ms and half of it in three frames, which looked like a jump, not a flight. */
+body { background: transparent; --open-ms: 340ms; --close-ms: 250ms; --glide: cubic-bezier(0.3, 0.4, 0.2, 1); --dash-icon: 50px; --app-icon: 72px; }
 
 #bg {
   position: fixed; inset: 0;
@@ -12,7 +14,7 @@ body { background: transparent; --open-ms: 340ms; --close-ms: 230ms; --dash-icon
   position: fixed; left: 0; right: 0; top: 14px;
   display: flex; justify-content: center;
   pointer-events: none;
-  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--ease-out);
+  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--glide);
   z-index: 5;
 }
 #search {
@@ -44,7 +46,7 @@ body.mode-search #search-icon { transform: scale(1.12); }
      the full-screen wallpaper under it on every frame, on the page's thread — the flight lost frames
      to it. At full size the card's wallpaper is see-through anyway (pre-open / end of closing). */
   border-radius: 18px;
-  transition: transform var(--open-ms) var(--ease-out), opacity 200ms var(--ease);
+  transition: transform var(--open-ms) var(--glide), opacity 200ms var(--ease);
   will-change: transform;
 }
 /* At rest the layers drop will-change: with it, Chromium keeps them rastered at the scale the
@@ -59,10 +61,11 @@ body.settled #workspace, body.settled .win { will-change: auto; }
   transition: box-shadow var(--open-ms) var(--ease), opacity 110ms linear;
 }
 /* At full size the card is the desktop itself: the window is transparent and the real desktop shows
-   through. The card's own wallpaper fades in as it starts to shrink, and out over the last moment of
-   the closing, so it never replaces the real one in a single frame (see createOverview in main.js). */
+   through. The card's own wallpaper fades in as it starts to shrink, so it never replaces the real one in a single frame (see createOverview in main.js). */
 body.pre-open #wallpaper { opacity: 0; }
-body.closing #wallpaper { opacity: 0; transition: box-shadow var(--close-ms) var(--ease), opacity 100ms linear calc(var(--close-ms) - 100ms); }
+/* Back at full size the card, with the previews on it, gives way to the desktop and the windows themselves. All of
+   it as one picture: faded one by one, the wallpaper shone through the previews that lie on it. */
+body.closing #workspace { opacity: 0; transition: transform var(--close-ms) var(--glide), opacity 80ms linear 205ms; }
 /* Animated (Wallpaper Engine video) wallpaper. The <video> only decodes (hidden); each frame is
    copied to a screen-sized canvas, which is what is shown. A 4K video layer in the card, which is
    scaled every frame while it opens, closes and switches modes, made one frame in ten miss its
@@ -91,7 +94,7 @@ body.closing #wallpaper { opacity: 0; transition: box-shadow var(--close-ms) var
 
 #strip {
   position: fixed; left: 0; right: 0; display: flex; justify-content: center; gap: 12px;
-  transition: opacity 200ms var(--ease), transform var(--open-ms) var(--ease-out);
+  transition: opacity 200ms var(--ease), transform var(--open-ms) var(--glide);
 }
 body:not(.desks) #strip { display: none; }
 .ws-thumb {
@@ -119,8 +122,8 @@ body.closing #strip { transition-duration: 160ms; }
   position: absolute; left: 0; top: 0;
   transform-origin: 0 0;
   will-change: transform;
-  transition: transform var(--open-ms) var(--ease-out), width var(--open-ms) var(--ease-out),
-    height var(--open-ms) var(--ease-out), opacity 220ms var(--ease);
+  transition: transform var(--open-ms) var(--glide), width var(--open-ms) var(--glide),
+    height var(--open-ms) var(--glide), opacity 220ms var(--ease);
   outline: none;
 }
 .win .frame {
@@ -132,6 +135,8 @@ body.closing #strip { transition-duration: 160ms; }
 }
 .win .frame img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
 .win .frame .under { z-index: 0; }
+/* The window in front as it was on the screen, at full size, while it flies (see showShot in overview.js). */
+.win .frame .front { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 /* Its part of the one picture all previews are cut from (live-previews.js), over the still one. */
 .win .frame .live { position: absolute; z-index: 2; max-width: none; object-fit: fill; visibility: hidden; pointer-events: none; }
 .win .frame .live.on { visibility: visible; }
@@ -153,7 +158,7 @@ body.closing #strip { transition-duration: 160ms; }
 /* Picked up (see the dragging section of overview.js): it follows the pointer with a short easing
    and floats above the rest with a deeper shadow; title and close button step aside. */
 .win.dragging {
-  transition: transform 120ms var(--ease-out), width var(--open-ms) var(--ease-out), height var(--open-ms) var(--ease-out);
+  transition: transform 120ms var(--ease-out), width var(--open-ms) var(--glide), height var(--open-ms) var(--glide);
   will-change: transform;
   cursor: grabbing;
 }
@@ -192,7 +197,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
 #app-grid {
   position: absolute; left: 0; right: 0;
   opacity: 0; transform: translateY(60px) scale(0.98); pointer-events: none;
-  transition: opacity 240ms var(--ease), transform var(--open-ms) var(--ease-out);
+  transition: opacity 240ms var(--ease), transform var(--open-ms) var(--glide);
 }
 #pages-viewport { position: absolute; left: 0; right: 0; top: 0; bottom: 34px; overflow: hidden; }
 #pages { display: flex; height: 100%; transition: transform 380ms var(--ease-out); will-change: transform; }
@@ -255,7 +260,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
   background: var(--dash-bg);
   backdrop-filter: blur(18px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--ease-out);
+  transition: opacity 220ms var(--ease), transform var(--open-ms) var(--glide);
   z-index: 5;
 }
 #dash-apps { display: flex; gap: 2px; }
@@ -335,7 +340,7 @@ body.pre-open .win.minimized, body.closing .win.minimized,
 body.pre-open .win.nopic, body.closing .win.nopic { opacity: 0; }
 body.pre-open .win :is(.appicon, .title, .close), body.closing .win :is(.appicon, .title, .close) { opacity: 0; }
 body.pre-open #app-grid, body.closing #app-grid { opacity: 0; }
-body.closing #workspace, body.closing .win { transition-duration: var(--close-ms); }
+body.closing .win { transition-duration: var(--close-ms); }
 body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
 body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid { transition-duration: 160ms; }
 

@@ -99,9 +99,15 @@ test('Alt+Tab: opens, moves, closes, and leaves other keys alone', () => {
   assert.equal(key(VK.TAB, 'up').swallow, true);
   assert.equal(key(VK.TAB, 'down', { shift: true }).say, 'prev');
   assert.equal(key(VK.DOWN, 'down').say, 'down');
-  assert.deepEqual(key(0x73, 'down'), { swallow: true, say: undefined, open: true }); // Alt+F4 is not for the program below
+  assert.deepEqual(key(0x44, 'down'), { swallow: true, say: undefined, open: true }); // Alt+D is not for the program below
   for (const vk of [0x10, 0xa2, 0x2c, 0xaf, 0xe8]) assert.equal(key(vk, 'down'), null); // Shift, Ctrl, Print Screen, volume, the mask
-  assert.equal(key(0x73, 'up'), null);
+  for (const vk of [VK.DELETE, VK.W, VK.F4]) {
+    assert.deepEqual(key(vk, 'down'), { swallow: true, say: 'shut', open: true });
+    assert.deepEqual(key(vk, 'down'), { swallow: true, say: undefined, open: true }); // held down: one window, not all of them
+    assert.equal(key(vk, 'up'), null);
+    assert.equal(key(vk, 'down').say, 'shut'); // pressed again
+    key(vk, 'up');
+  }
   assert.deepEqual(key(0xa4, 'up'), { say: 'commit', open: false }); // Alt itself goes on to the app
   assert.equal(key(0xa4, 'up'), null);
   key(VK.TAB, 'down');
@@ -111,6 +117,18 @@ test('Alt+Tab: opens, moves, closes, and leaves other keys alone', () => {
   assert.deepEqual(key(0x41, 'down', { alt: false }), { say: 'commit', open: false }); // Alt was let go unseen: typing goes on
   key(VK.TAB, 'down');
   assert.deepEqual(key(VK.ENTER, 'down'), { swallow: true, say: 'commit', open: false });
+});
+test('player: shows what plays, not what was paused long ago', () => {
+  const { pick } = require('../src/media-pick');
+  const s = (app, status) => ({ app, status });
+  assert.equal(pick([], -1, ''), -1);
+  assert.equal(pick([s('a', 'closed'), s('b', 'stopped')], 0, ''), -1);
+  assert.equal(pick([s('a', 'paused'), s('b', 'playing')], 0, ''), 1);
+  assert.equal(pick([s('a', 'playing'), s('b', 'playing')], 1, ''), 1); // Windows' choice
+  assert.equal(pick([s('a', 'paused'), s('b', 'paused')], 1, ''), 1);
+  assert.equal(pick([s('a', 'stopped'), s('b', 'paused')], 0, ''), 1);
+  assert.equal(pick([s('a', 'paused'), s('b', 'playing')], 1, 'a'), 0); // just paused here
+  assert.equal(pick([s('a', 'closed'), s('b', 'playing')], 1, 'a'), 1); // and gone
 });
 test('Alt+Tab: windows in the order they were used, minimized ones last', () => {
   const { order } = require('../src/alttab');

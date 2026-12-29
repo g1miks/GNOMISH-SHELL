@@ -41,6 +41,21 @@ body.shown #panel { opacity: 1; transform: none; transition: opacity 80ms linear
 }
 .item.selected .appicon { transform: translateY(-3px) scale(1.14); }
 
+/* The cross of the chosen window (the mouse chooses what it is on). */
+.item .shut {
+  position: absolute; right: -10px; top: -10px; width: 28px; height: 28px; border-radius: 50%; z-index: 3;
+  background: #3d3d41; display: grid; place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  opacity: 0; transform: scale(0.6); pointer-events: none;
+  transition: opacity 120ms var(--ease), transform 180ms var(--ease-out), background-color 120ms var(--ease);
+}
+.item .shut svg.icon { width: 14px; height: 14px; }
+.item.selected .shut { opacity: 1; transform: none; pointer-events: auto; }
+.item .shut:hover { background: #55555a; transform: scale(1.1); }
+.item .frame { transition: opacity 160ms var(--ease); }
+.item.shutting .frame { opacity: 0.4; }
+.item.gone { pointer-events: none; }
+
 #title {
   position: absolute; left: 28px; right: 28px; bottom: 15px; height: 22px; line-height: 22px;
   text-align: center; font-size: 14px; font-weight: 600;

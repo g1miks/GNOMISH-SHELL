@@ -13,9 +13,11 @@ let items = []; // { hwnd, title, minimized, el, x, y, w, h, row }
 let index = 0;
 let turn = 0;   // each opening has its own: whatever belongs to an earlier one gives up
 let live = null;
+let screenSize = { w: 0, h: 0 };
 
 // Rows of equal height, evenly filled: as few as leave the previews a good size, else as large as they fit.
-function layout(list, W, H) {
+// keep: the height they have already (one was closed): they only move together, in as few rows as fit.
+function layout(list, W, H, keep) {
   const aspect = (it) => Math.max(0.6, Math.min(2.2, it.aspect || 1.6));
   const gaps = (r) => (r.length - 1) * GAP_X;
   let best = null;
@@ -25,6 +27,11 @@ function layout(list, W, H) {
     for (let i = 0; i < list.length; i += per) rows.push(list.slice(i, i + per));
     const h = Math.floor(Math.min(210, H * 0.24, (H * 0.88 - TOP - BOTTOM - (rows.length - 1) * GAP_Y) / rows.length,
       ...rows.map((r) => (W * 0.9 - 2 * SIDE - gaps(r)) / r.reduce((s, it) => s + aspect(it), 0))));
+    if (keep) {
+      if (h < keep && n < list.length) continue;
+      best = { h: keep, rows };
+      break;
+    }
     if (!best || h > best.h) best = { h, rows };
     if (h >= 150) break;
   }
@@ -62,7 +69,7 @@ function moveRing(x, y, w, h) {
   box = { w, h };
   Object.assign(ring.style, { width: w + 'px', height: h + 'px', transform: to });
   if (body.classList.contains('still') || reduceMotion.matches || document.documentElement.classList.contains('no-motion')) return;
-  ring.animate({ transform: [from, to + ' scale(1, 1)'] }, { duration: 140, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' });
+  ring.animate({ transform: [from, to + ' scale(1, 1)'] }, { duration: 170, easing: 'cubic-bezier(0.25, 0.6, 0.3, 1)' });
 }
 
 function select(i) {
@@ -82,7 +89,7 @@ function select(i) {
 function choose(i) {
   if (i === index || !items[i]) return;
   select(i);
-  api.switcherPoint(i);
+  api.switcherPoint(items[i].hwnd);
 }
 
 function clear() {
@@ -91,6 +98,11 @@ function clear() {
   live = null;
   itemsEl.replaceChildren();
   items = [];
+}
+function put(size) {
+  panel.style.width = size.width + 'px';
+  panel.style.height = size.height + 'px';
+  for (const it of items) Object.assign(it.el.style, { left: it.x + 'px', top: it.y + 'px', width: it.w + 'px', height: it.h + 'px' });
 }
 
 api.on('switcher:open', async (d) => {
@@ -102,7 +114,7 @@ api.on('switcher:open', async (d) => {
   for (const it of items) {
     it.el = document.createElement('div');
     it.el.className = 'item' + (it.minimized ? ' minimized' : '');
-    it.el.innerHTML = '<div class="frame"></div>';
+    it.el.innerHTML = '<div class="frame"></div><div class="shut">' + ICONS.close + '</div>';
     if (it.thumb) picture(it, it.thumb);
     if (it.icon) {
       const icon = document.createElement('img');
@@ -112,10 +124,8 @@ api.on('switcher:open', async (d) => {
       it.el.appendChild(icon);
     }
   }
-  const size = layout(items, d.width, d.height);
-  panel.style.width = size.width + 'px';
-  panel.style.height = size.height + 'px';
-  for (const it of items) Object.assign(it.el.style, { left: it.x + 'px', top: it.y + 'px', width: it.w + 'px', height: it.h + 'px' });
+  screenSize = { w: d.width, h: d.height };
+  put(layout(items, d.width, d.height));
   itemsEl.append(...items.map((it) => it.el));
   select(d.index);
   await Promise.race([
@@ -147,6 +157,36 @@ api.on('switcher:shown', async () => {
 });
 api.on('switcher:select', select);
 api.on('switcher:thumb', ({ hwnd, url }) => { const it = items.find((i) => i.hwnd === hwnd); if (it) picture(it, url); });
+// Told to close: faded while it does; one that asks something first comes back.
+api.on('switcher:shutting', ({ hwnd, on }) => { const it = items.find((i) => i.hwnd === hwnd); if (it) it.el.classList.toggle('shutting', on); });
+// Closed: it shrinks away, and the others move together.
+api.on('switcher:remove', ({ hwnd, index: next }) => {
+  const gone = items.find((i) => i.hwnd === hwnd);
+  if (!gone) return;
+  const still = reduceMotion.matches || document.documentElement.classList.contains('no-motion');
+  const was = new Map(items.map((it) => [it, it.el.getBoundingClientRect()]));
+  const before = { width: panel.offsetWidth, height: panel.offsetHeight };
+  for (const it of items) for (const a of it.el.getAnimations()) a.cancel();
+  for (const a of panel.getAnimations()) if (!a.transitionProperty) a.cancel();
+  items = items.filter((it) => it !== gone);
+  put(layout(items, screenSize.w, screenSize.h, gone.h));
+  pointer = null; // what comes to lie under a resting mouse is not chosen by it
+  select(next);
+  if (still) { gone.el.remove(); return; }
+  const o = { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' };
+  const after = { width: panel.offsetWidth, height: panel.offsetHeight };
+  const base = panel.getBoundingClientRect();
+  // The panel shrinks about its middle: what lies on it starts as far off as its corner has to go.
+  const shift = { x: (before.width - after.width) / 2, y: (before.height - after.height) / 2 };
+  for (const it of items) {
+    const r = was.get(it);
+    const x = r.left - (base.left + it.x) + shift.x, y = r.top - (base.top + it.y) + shift.y;
+    if (x || y) it.el.animate({ transform: [`translate(${x}px, ${y}px)`, 'none'] }, o);
+  }
+  panel.animate({ width: [before.width + 'px', after.width + 'px'], height: [before.height + 'px', after.height + 'px'] }, o);
+  gone.el.classList.add('gone');
+  gone.el.animate({ opacity: [1, 0], transform: ['none', 'scale(0.8)'] }, { duration: 130, easing: 'ease-in', fill: 'forwards' }).onfinish = () => gone.el.remove();
+});
 // Up and down: the nearest one in the next row.
 api.on('switcher:row', (dir) => {
   const from = items[index];
@@ -171,8 +211,10 @@ addEventListener('mousemove', (e) => {
   if (i >= 0) choose(i);
 });
 addEventListener('mousedown', (e) => {
-  if (!body.classList.contains('shown') || e.button !== 0) return;
+  if (!body.classList.contains('shown') || e.button > 1) return;
   const i = under(e);
-  if (i >= 0) api.switcherPick(i);
+  if (i >= 0 && (e.button === 1 || e.target.closest('.shut'))) { e.preventDefault(); api.switcherShut(items[i].hwnd); return; }
+  if (e.button !== 0) return;
+  if (i >= 0) api.switcherPick(items[i].hwnd);
   else if (!e.target.closest('#panel')) api.switcherCancel();
 });

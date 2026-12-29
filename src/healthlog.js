@@ -59,10 +59,22 @@ function trace(...parts) {
   traceRing.push(Date.now() + ' ' + parts.join(' '));
   if (traceRing.length > TRACE_MAX) traceRing.shift();
 }
+// Shared with stall-worker.js: a beat, and what the main thread is doing right now (a number, see marks).
+const shared = new Int32Array(new SharedArrayBuffer(8));
+const marks = ['nothing of its own (Electron, Windows)'];
+function mark(name) {
+  let i = marks.indexOf(name);
+  if (i < 0) i = marks.push(name) - 1;
+  const was = shared[1];
+  shared[1] = i;
+  return was;
+}
 // Runs fn and puts it in the trace if it took longer than `ms`.
 function timed(name, fn, ms = 30) {
   const t = Date.now();
+  const was = mark(name);
   try { return fn(); } finally {
+    shared[1] = was;
     const d = Date.now() - t;
     if (d >= ms) trace('slow', name, d + 'ms');
   }
@@ -78,6 +90,7 @@ function watchLoop() {
   let last = Date.now();
   let cpu = process.cpuUsage();
   setInterval(() => {
+    Atomics.add(shared, 0, 1);
     const now = Date.now();
     const lag = now - last - 250;
     last = now;
@@ -92,6 +105,14 @@ function watchLoop() {
       log(`stall ${lag}ms (main thread, processor time ${Math.round((used.user + used.system) / 1000)}ms); before it:`, recentTrace(lag + 3000));
     }
   }, 250).unref();
+}
+// Looks at the main thread from outside while it hangs (see stall-worker.js). tid: the main thread's.
+function watchFromOutside(tid) {
+  const { Worker } = require('worker_threads');
+  const w = new Worker(path.join(__dirname, 'stall-worker.js'), { workerData: { shared: shared.buffer, tid } });
+  w.on('message', (m) => log(`hang seen from outside, in: ${marks[m.mark]};`, m.samples.map((s, i) => `[${i + 1}s] ${s}`).join(' ')));
+  w.on('error', (e) => log('stall watcher failed:', (e && e.message) || String(e)));
+  w.unref();
 }
 // The trace of the last `ms`, times relative to now.
 function recentTrace(ms) {
@@ -127,4 +148,4 @@ function startHealth(metrics, extra) {
   setInterval(write, EVERY_MS).unref();
 }
 
-module.exports = { init, log, count, trace, timed, recentTrace, startHealth };
+module.exports = { init, log, count, trace, timed, recentTrace, startHealth, watchFromOutside };

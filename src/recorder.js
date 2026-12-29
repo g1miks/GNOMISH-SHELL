@@ -2,6 +2,7 @@
 // computer plays, saved as a video to Videos\Screen Recordings. Capturing and encoding happen in a
 // hidden page (Chromium's MediaRecorder, renderer/recorder.js); every second it hands over what it
 // has encoded and that is appended to the file here, so a long recording never piles up in memory.
+// Once it is over the MP4 gets a proper header (mp4-finish.js): without it Telegram showed 2 seconds of 36.
 //
 // State, as the top bar's island and the quick-settings button show it:
 //   idle -> starting -> recording -> stopping -> saved (a few seconds) -> idle
@@ -10,6 +11,7 @@ const { BrowserWindow, desktopCapturer, screen, app, ipcMain, shell, webContents
 const fs = require('fs');
 const path = require('path');
 const { tr } = require('./i18n');
+const mp4 = require('./mp4-finish');
 
 const SHOW_RESULT_MS = 5000;
 const START_TIMEOUT_MS = 10000;
@@ -20,6 +22,7 @@ let page = null;          // the hidden recorder window
 let source = null;        // the screen handed to the page's getDisplayMedia
 let out = null;           // write stream of the file being recorded
 let file = null;
+let begun = false;        // something of it is in the file
 let state = { status: 'idle' };
 let run = 0;              // which start() is the current one
 let resultTimer = null;
@@ -69,6 +72,7 @@ function init(preload, logFn) {
       fs.mkdirSync(folder(), { recursive: true });
       file = path.join(folder(), fileName(ext === 'mp4' ? 'mp4' : 'webm'));
       out = fs.createWriteStream(file);
+      begun = false;
       out.on('error', (err) => fail(tr('recCannotSave'), err));
     } catch (err) {
       return fail(tr('recCannotSave'), err);
@@ -77,7 +81,10 @@ function init(preload, logFn) {
   });
 
   ipcMain.on('rec:chunk', (e, data) => {
-    if (fromPage(e) && out) out.write(Buffer.from(data));
+    if (!fromPage(e) || !out) return;
+    const b = Buffer.from(data);
+    for (const part of begun || !file.endsWith('.mp4') ? [b] : mp4.withRoom(b)) out.write(part);
+    begun = true;
   });
 
   ipcMain.on('rec:end', (e) => {
@@ -145,13 +152,18 @@ function finish() {
   const saved = file;
   const stream = out;
   out = null;
-  const done = () => {
+  const done = async () => {
     closePage();
     let ok = false;
     try { ok = !!saved && fs.statSync(saved).size > 0; } catch { /* missing */ }
     if (!ok) {
       if (saved) fs.rm(saved, { force: true }, () => {});
       return fail(tr('recEmpty'), new Error('no data'));
+    }
+    if (saved.endsWith('.mp4')) {
+      const t = Date.now();
+      // Failing that, it stays as it was: it plays, only its length is told wrong by some programs.
+      try { const s = await mp4.finish(saved); log(`recording finished: ${s} s long, header in ${Date.now() - t}ms`); } catch (e) { log('recording header failed: ' + e.message); }
     }
     settle({ status: 'saved', file: saved });
   };

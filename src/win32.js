@@ -212,6 +212,8 @@ function windowPid(hwnd) {
   return pid[0];
 }
 
+// On screen or minimized, on any desktop: not closed, and not hidden in the tray.
+const isShown = (hwnd) => !!IsWindowVisible(hwnd) && (!isCloaked(hwnd) || isAway(hwnd));
 function closeWindow(hwnd) {
   return PostMessageW(hwnd, WM_CLOSE, 0, 0);
 }
@@ -653,11 +655,13 @@ function coversMonitor(hwnd) {
 // The same question for a monitor the foreground window is not on (several monitors): a game or video
 // stays fullscreen there while the user works on another one, so the window on top of that monitor
 // decides. Small always-on-top windows (picture-in-picture, overlays) over it do not.
+// above: only windows on top of this one count.
 // -> true | false
-function topWindowIsFullscreen(mon, excludeHwnds = []) {
+function topWindowIsFullscreen(mon, excludeHwnds = [], above = 0) {
   let verdict = false;
   EnumWindows((h) => {
     h = Number(h);
+    if (h === above) return false;
     if (excludeHwnds.includes(h) || !isTaskWindow(h) || IsIconic(h)) return true;
     const ex = Number(GetWindowLongPtrW(h, GWL_EXSTYLE));
     if (ex & WS_EX_TRANSPARENT || DESKTOP_CLASSES.has(className(h))) return true;
@@ -1080,9 +1084,11 @@ function hwndFromBuffer(buf) {
 }
 
 module.exports = {
+  threadId: () => GetCurrentThreadId(),
   listWindows,
   forceForeground,
   closeWindow,
+  isShown,
   windowPid,
   appPath,
   wallpaperPath,

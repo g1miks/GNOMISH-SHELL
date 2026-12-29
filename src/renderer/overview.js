@@ -253,7 +253,7 @@ function updateWin(el, w) {
         // Fades in only when it replaces a placeholder after the overview is already open; the
         // placeholder stays under it until then (no see-through moment).
         if (el.dataset.shown) img.classList.add('fresh');
-        const others = () => [...frame.children].filter((c) => c !== img && !c.classList.contains('live'));
+        const others = () => [...frame.children].filter((c) => c !== img && !c.classList.contains('live') && !c.classList.contains('front'));
         for (const c of others()) c.classList.add('under');
         frame.appendChild(img);
         if (img.classList.contains('fresh')) setTimeout(() => { for (const c of others()) c.remove(); }, 260);
@@ -273,7 +273,7 @@ function updateWin(el, w) {
   el.dataset.shown = '1'; // from now on, a thumbnail replacing a placeholder may fade in
   // No picture yet: it does not fly from the window's real place (a gray card over the whole screen
   // for a game), it fades in at its slot instead, as a minimized window does.
-  el.classList.toggle('nopic', !t && !w.minimized);
+  el.classList.toggle('nopic', !t && !w.minimized && !frame.querySelector('.front'));
   const ai = el.querySelector('.appicon');
   if (w.icon) { if (ai.getAttribute('src') !== w.icon) ai.src = w.icon; ai.hidden = false; } else ai.hidden = true;
   el.querySelector('.title').textContent = w.title;
@@ -312,12 +312,23 @@ function applyStacking(target = 0) {
   });
 }
 
-// Closing: the window being switched to (or returned to) flies onto its real place on top;
-// every other preview fades out instead of piling up over it.
+// Closing: the window being switched to (or returned to) flies onto its real place on top, and the others that
+// will be seen beside it to theirs. Those that end up behind another window fade out instead of piling up.
+function coveredBy(target) {
+  const covered = new Set(), above = [];
+  const list = [...state.windows].sort((a, b) => (b.hwnd === target) - (a.hwnd === target)); // topmost first
+  for (const { hwnd, minimized, rect: r } of list) {
+    if (minimized || !r) continue;
+    if (above.some((a) => a.x <= r.x + 2 && a.y <= r.y + 2 && a.x + a.w >= r.x + r.w - 2 && a.y + a.h >= r.y + r.h - 2)) covered.add(hwnd);
+    else above.push(r);
+  }
+  return covered;
+}
 function closeFlight(target) {
   applyStacking(target);
+  const covered = coveredBy(target);
   for (const el of $('#windows').children) {
-    el.classList.toggle('fade-out', Number(el.dataset.hwnd) !== target);
+    el.classList.toggle('fade-out', covered.has(Number(el.dataset.hwnd)));
   }
   placeAll('real');
 }
@@ -1479,6 +1490,7 @@ function sleepSoon() { // after the closing animation
     if (state.open) return;
     if (wpLive) stopLive();
     else { wpVideo.pause(); clearTimeout(wpParkTimer); wpParkTimer = setTimeout(parkVideo, PARK_AFTER_MS); }
+    dropShot(true);
     document.documentElement.classList.add('asleep');
   }, 700);
 }
@@ -1498,11 +1510,41 @@ async function prepareWallpaper() {
 prepareWallpaper();
 api.on('wallpaper:changed', prepareWallpaper);
 
-// The window in front, as it is on the screen: it comes after the rest (it takes the longest).
+// The window in front, as it is on the screen: it comes after the rest (it takes the longest). Its pixels
+// come straight from the capture helper, over a port of its own: made into a JPEG, sent by way of the main
+// process and decoded here, they held every opening up for 30 ms more.
 let frontCame = null, onFront = null;
 api.on('overview:front', (f) => { frontCame = f; if (onFront) onFront(); });
+let shotWanted = 0, shot = null;
+addEventListener('message', (e) => {
+  if (e.source !== window || e.data !== 'front:port' || !e.ports[0]) return;
+  e.ports[0].onmessage = (m) => {
+    if (m.data.id !== shotWanted) return; // too late
+    shot = m.data;
+    if (onFront) onFront();
+  };
+});
+const frontCanvas = document.createElement('canvas');
+frontCanvas.className = 'front';
+const frontCtx = frontCanvas.getContext('2d');
+function showShot(el, s) {
+  frontCanvas.width = s.width;
+  frontCanvas.height = s.height;
+  frontCtx.putImageData(new ImageData(new Uint8ClampedArray(s.data.buffer || s.data, s.data.byteOffset || 0, s.width * s.height * 4), s.width, s.height), 0, 0);
+  el.querySelector('.frame').appendChild(frontCanvas);
+}
+// The preview proper takes over: made for its size, it is the sharper one there.
+function dropShot(atOnce) {
+  if (!frontCanvas.isConnected) return;
+  const away = () => { frontCanvas.remove(); frontCanvas.width = frontCanvas.height = 1; };
+  for (const a of frontCanvas.getAnimations()) a.cancel();
+  if (atOnce || reduceMotion.matches) { away(); return; }
+  frontCanvas.animate({ opacity: [1, 0] }, { duration: 140, delay: 80, fill: 'forwards' }).onfinish = away;
+}
+// -> { hwnd, picture } or null; or null with `shot` set
 async function frontPicture(token) {
-  if (!frontCame || frontCame.token !== token) await upTo(new Promise((r) => { onFront = () => { if (frontCame.token === token) r(); }; }), 200);
+  const came = () => shot || (frontCame && frontCame.token === token);
+  if (!came()) await upTo(new Promise((r) => { onFront = () => { if (came()) r(); }; }), 200);
   onFront = null;
   const f = frontCame;
   frontCame = null;
@@ -1510,6 +1552,8 @@ async function frontPicture(token) {
 }
 api.on('overview:open', async ({ windows, desks, mode, thumbs, front, token, resume, place }) => {
   state.open = true;
+  shotWanted = front || 0;
+  shot = null;
   if (place) {
     monitorAt = { x: place.monitorX, y: place.monitorY };
     // Opened on another monitor than last time: the window's new size has to arrive here first.
@@ -1552,6 +1596,7 @@ api.on('overview:open', async ({ windows, desks, mode, thumbs, front, token, res
   }
   body.classList.remove('closing');
   body.classList.add('pre-open', 'no-anim');
+  dropShot(true);
   setMode(mode === 'apps' ? 'apps' : 'windows');
   setWorkspaceTransform('full');
   renderWindows();
@@ -1563,7 +1608,15 @@ api.on('overview:open', async ({ windows, desks, mode, thumbs, front, token, res
   pendingStart = startOpening;
   if (front) {
     const f = await frontPicture(token);
+    const s = shot;
+    shotWanted = 0;
+    shot = null;
     if (!state.open || pendingStart !== startOpening) return;
+    const el = s && winEl(s.hwnd);
+    if (el) {
+      showShot(el, s);
+      renderWindows();
+    }
     if (f) {
       state.thumbs[f.hwnd] = f.picture;
       // Straight into its place, to be waited for below (updateWin would swap it in some time later).
@@ -1590,9 +1643,10 @@ function settleSoon() {
     if (!state.open || body.classList.contains('closing')) return;
     body.classList.add('settled');
     applyFlightThumbs();
+    dropShot();
     paintDesks(); // the wallpaper may have moved on, or only now have its first frame
     startMoving();
-  }, 460);
+  }, 420);
 }
 
 let pendingStart = null;

@@ -1,18 +1,21 @@
 // Alt+Tab, told from the raw keys (keyhook-worker.js): when the shell's own switcher (switcher.js) opens,
 // moves and closes. Swallowed keys never reach Windows, so its own switcher does not come up.
-const VK = { TAB: 0x09, ENTER: 0x0d, ESC: 0x1b, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28 };
+const VK = { TAB: 0x09, ENTER: 0x0d, ESC: 0x1b, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28, DELETE: 0x2e, W: 0x57, F4: 0x73 };
 const ALT = new Set([0x12, 0xa4, 0xa5]);
 const MOVES = { [VK.LEFT]: 'prev', [VK.RIGHT]: 'next', [VK.UP]: 'up', [VK.DOWN]: 'down' };
+const SHUTS = new Set([VK.DELETE, VK.W, VK.F4]); // the chosen window is closed
 // While the panel is open the keys are for it: Alt+F4 or Alt+D must not reach the program underneath. Shift, Ctrl,
 // Alt, Caps Lock, Win, Print Screen (a picture of the panel), the media keys and injected ones go their way.
 const passes = (vk) => (vk >= 0x10 && vk <= 0x12) || vk === 0x14 || vk === 0x2c || vk === 0x5b || vk === 0x5c || (vk >= 0xa0 && vk <= 0xb7) || vk >= 0xe7;
 const REPEAT_MS = 90; // Tab held down walks on, but not faster than one can see
+const HELD_MS = 1100;  // Windows starts to repeat a held key after a second at most
 
 // -> fn({ vk, down, up, alt, ctrl, win, shift, open, now }): null (none of its business) or
-// { swallow, say: 'next' | 'prev' | 'up' | 'down' | 'commit' | 'cancel', open: what it is from now on,
+// { swallow, say: 'next' | 'prev' | 'up' | 'down' | 'shut' | 'commit' | 'cancel', open: what it is from now on,
 //   mask: Alt must not look pressed alone (its release would open the app's menu, or change the language) }
 function makeAltTab() {
   let held = false, saidAt = 0;
+  let shutKey = 0, shutAt = 0; // one press closes one window, however long the key is held
   return ({ vk, down, up, alt, ctrl, win, shift, open, now }) => {
     if (vk === VK.TAB) {
       if (up) {
@@ -31,10 +34,17 @@ function makeAltTab() {
     }
     if (!open) return null;
     if (up && ALT.has(vk)) return { say: 'commit', open: false };
+    if (up && vk === shutKey) shutKey = 0;
     if (!down || passes(vk)) return null;
     if (!alt) return { say: 'commit', open: false }; // the release of Alt went unseen: this key is not for the panel
     if (vk === VK.ESC) return { swallow: true, say: 'cancel', open: false };
     if (vk === VK.ENTER) return { swallow: true, say: 'commit', open: false };
+    if (SHUTS.has(vk)) {
+      const repeated = shutKey === vk && now - shutAt < HELD_MS;
+      shutKey = vk;
+      shutAt = now;
+      return { swallow: true, say: repeated ? undefined : 'shut', open: true };
+    }
     return { swallow: true, say: MOVES[vk], open: true };
   };
 }

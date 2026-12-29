@@ -1,7 +1,7 @@
 // Compiled main-process code is kept on disk between runs (Node's compile cache), so a start does not
 // parse every module again. Must come before the other requires.
 try { require('module').enableCompileCache?.(require('path').join(require('os').tmpdir(), 'gnomish-shell-v8')); } catch { /* not available */ }
-const { app, BrowserWindow, screen, ipcMain, desktopCapturer, globalShortcut, shell, powerMonitor, nativeImage, utilityProcess, session } = require('electron');
+const { app, BrowserWindow, MessageChannelMain, screen, ipcMain, desktopCapturer, globalShortcut, shell, powerMonitor, nativeImage, utilityProcess, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -133,7 +133,7 @@ function reviveOnCrash(name, win, before, after) {
   });
 }
 app.on('child-process-gone', (_e, d) => { if (!quitting && d.reason !== 'clean-exit' && d.reason !== 'killed') slog('process gone:', d.type, d.name || '', d.reason, d.exitCode); });
-// The media helper is a piped child process: it is stopped first so it never holds up quitting.
+// Helpers are stopped first, so that they never hold up quitting.
 app.on('before-quit', (e) => {
   // A screen recording still running is finished and saved first, then the shell quits.
   if (recorder.busy()) {
@@ -203,6 +203,7 @@ const BAR_FADE_IN_MS = 180;
 // a video player or game on its way out (or switching modes) can look like "not fullscreen" for a
 // frame or two and then be fullscreen again, which made the bar flash in and out. Hiding is at once.
 const BAR_RETURN_SETTLE_MS = 90;
+const UNSURE_MS = 1500; // how long a window in front that says nothing may leave the bar as it is
 let overviewClosingUntil = 0;
 // Where the monitors are is asked often (watchCover), and each answer is put together anew by Electron. It
 // is remembered until a monitor changes, and for a second at most (syncBars).
@@ -364,6 +365,16 @@ class Bar {
     this.retake();
   }
 
+  // Windows can bring a window that is off every screen back onto one (a game changing the display mode):
+  // the bar was then over the game, for the shell long gone, until the next switch of windows.
+  stayAway() {
+    if (!this.away || this.leaveTimer || !this.win.isVisible()) return;
+    const want = this.winBounds(), is = this.win.getBounds();
+    if (is.y < want.y + 100) return;
+    slog(`bar ${this.id} was back on the screen while away (y ${is.y}): sent off again`);
+    this.win.setBounds(want);
+  }
+
   startFade(from, to, ms) {
     clearInterval(this.fade);
     const t0 = Date.now();
@@ -418,16 +429,26 @@ class Bar {
     const mon = this.phys();
     const own = ownHwnds();
     const v = win32.foregroundIsFullscreen(mon, own);
-    if (v !== false || bars.size < 2) return v;
+    if (v !== null) this.unsureSince = 0;
+    if (v) return true;
+    if (v === null) {
+      // Passing windows are gone in a moment. One that stays (a game's starter that left nothing in front)
+      // must not keep the bar over the game: then what is on top decides.
+      if (!this.unsureSince) this.unsureSince = Date.now();
+      return Date.now() - this.unsureSince < UNSURE_MS ? null : win32.topWindowIsFullscreen(mon, own);
+    }
+    const fg = win32.foregroundWindow();
+    // A game that has just started can lie over the window the user was in without being the one in front yet.
+    if (win32.foregroundIsOn(mon) && !own.includes(fg)) return win32.topWindowIsFullscreen(mon, own, fg);
     // The user is working on another monitor: what is on top of this one decides.
-    if (win32.foregroundIsOn(mon) && !own.includes(win32.foregroundWindow())) return false;
-    return win32.topWindowIsFullscreen(mon, own);
+    return bars.size < 2 ? false : win32.topWindowIsFullscreen(mon, own);
   }
   sync() {
     if (!alive(this.win)) return;
     // The overview is on its way up: the bar comes back together with it (showOverview).
     if (overviewOpen && this === overviewBar() && this.away && alive(overview) && !overview.isVisible()) return;
     this.checkStrip();
+    this.stayAway();
     const verdict = health.timed('fullscreen check', () => this.fullscreen());
     if (verdict === null) return;
     if (verdict || !this.away || (overviewOpen && this === overviewBar())) this.setAway(verdict);
@@ -666,6 +687,8 @@ function createOverview() {
   }));
   overview.setAlwaysOnTop(true, 'pop-up-menu');
   win32.disableDwmTransitions(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+  overviewLoaded = false;
+  overview.webContents.on('did-finish-load', () => { overviewLoaded = true; joinCaptureToOverview(); });
   overview.loadFile(R('overview.html'));
 
   reviveOnCrash('overview', overview, () => hideOverview());
@@ -846,21 +869,32 @@ function startCaptureWorker() {
     if (!p) return;
     capPending.delete(m.id);
     clearTimeout(p.timer);
-    p.resolve(m.data ? { hwnd: m.hwnd, width: m.width, height: m.height, data: Buffer.from(m.data.buffer, m.data.byteOffset, m.data.byteLength) } : null);
+    const data = m.data ? Buffer.from(m.data.buffer, m.data.byteOffset, m.data.byteLength) : null;
+    p.resolve(data || m.sent ? { hwnd: m.hwnd, width: m.width, height: m.height, sent: !!m.sent, data } : null);
   });
   w.on('exit', () => {
     if (capWorker === w) capWorker = null;
     // Only what was asked of this one: its replacement may already have requests of its own.
     for (const [id, p] of capPending) if (p.worker === w) { capPending.delete(id); clearTimeout(p.timer); p.resolve(null); }
   });
+  joinCaptureToOverview(w);
   return w;
+}
+// The picture of the window in front goes from the helper straight to the overview's page. A new port whenever
+// one of the two is new.
+let overviewLoaded = false;
+function joinCaptureToOverview(worker = capWorker) {
+  if (!worker || !overviewLoaded || !alive(overview)) return;
+  const { port1, port2 } = new MessageChannelMain();
+  worker.postMessage({ port: true }, [port1]);
+  overview.webContents.postMessage('front:port', null, [port2]);
 }
 function stopCaptureWorker() {
   const w = capWorker;
   capWorker = null;
   if (w) w.kill();
 }
-function captureWindowAsync(hwnd, maxWidth, timeoutMs = 1500, fromScreen = false) {
+function captureWindowAsync(hwnd, maxWidth, timeoutMs = 1500, fromScreen = false, more = {}) {
   return new Promise((resolve) => {
     if (quitting) return resolve(null);
     if (!capWorker) capWorker = startCaptureWorker();
@@ -876,7 +910,7 @@ function captureWindowAsync(hwnd, maxWidth, timeoutMs = 1500, fromScreen = false
       resolve(null);
     }, timeoutMs);
     capPending.set(id, { resolve, timer, worker });
-    capWorker.postMessage({ id, hwnd, maxWidth, fromScreen });
+    capWorker.postMessage({ id, hwnd, maxWidth, fromScreen, ...more });
   });
 }
 // The helper shrinks a window to twice its preview width (cheap, in GDI); the exact size is then
@@ -1001,6 +1035,7 @@ function rendererReady(ms = 250) {
 // Every open/close bumps the generation, so a slow open (window list, renderer handshake) that
 // was overtaken by a close — or a close timer overtaken by a reopen — does nothing.
 let overviewGen = 0;
+let frontSeq = 0; // numbers the pictures of the window in front
 let overviewHideTimer = null;
 
 // Debug only: how long the main thread was blocked (timer drift) over the next `ms`.
@@ -1037,7 +1072,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   // Full size: it is shown full size first (a small picture stretched over the screen was a blur).
   // The usual one, scaled to the preview, replaces it once the flight has landed.
   const fgShot = fg && !overview.isVisible() && popoverKind === null && !ownHwnds().includes(fg)
-    ? captureWindowAsync(fg, 0, 400, true) : null;
+    ? captureWindowAsync(fg, 0, 400, true, { front: ++frontSeq, keep: !thumbCache.has(fg) }) : null;
   overviewOpen = true;
   pauseHoverFocus('overview', true);
   closePopover({ restore: false });
@@ -1061,16 +1096,19 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   for (const w of windows) if (thumbCache.has(w.hwnd)) cached[w.hwnd] = thumbCache.get(w.hwnd);
   const ready = rendererReady(moved ? 600 : 300); // laid out anew for the other monitor
   // resume: still on screen (closing) — the renderer turns the animation around instead of restarting.
-  overview.webContents.send('overview:open', { windows, desks, mode, thumbs: cached, front, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
-  // Fresh pictures are taken while the renderer lays out its first frame; each one is sent as soon
-  // as it is ready, so the previews fill in one by one instead of all after half a second.
-  captureThumbnails(windows, gen);
+  overview.webContents.send('overview:open', { windows, desks, mode, thumbs: cached, front: front ? frontSeq : 0, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
+  // Windows never seen before get their picture as soon as it can be had. The others have one, and the page puts
+  // fresh ones in only once the flight is over: having every window drawn anew in its first moments cost it frames.
+  captureThumbnails(windows.filter((w) => !thumbCache.has(w.hwnd)), gen);
   // The picture of the window in front takes the longest (it is a screenful): the renderer lays out everything
   // else meanwhile, and puts it in at last.
   if (front) {
     const cap = await Promise.race([fgShot, new Promise((r) => setTimeout(() => r(null), 150))]);
     let picture = null;
-    if (cap && gen === overviewGen) {
+    if (cap && cap.sent) {
+      if (rawShot && rawShot.hwnd === fg) rawShot = null; // a fresh preview follows
+      if (cap.data) setTimeout(() => keepFront(cap), 0);
+    } else if (cap && gen === overviewGen) {
       const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
       picture = { url: 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64'), w: cap.width, h: cap.height };
       if (rawShot && rawShot.hwnd === fg) rawShot = null; // a fresh preview follows
@@ -1078,25 +1116,37 @@ async function showOverview(mode = 'windows', bar = mainBar) {
       if (!thumbCache.has(fg)) thumbCache.set(fg, picture);
     } else if (rawShot && rawShot.hwnd === fg) { keepRawShot(); picture = thumbCache.get(fg); }
     if (gen !== overviewGen) return;
-    overview.webContents.send('overview:front', { token: ready.token, hwnd: fg, picture });
+    if (!cap || !cap.sent) overview.webContents.send('overview:front', { token: ready.token, hwnd: fg, picture });
   }
   const T1 = Date.now();
   const ok = await ready.promise;
   const T2 = Date.now();
   if (gen !== overviewGen) return;
   overview.show();
+  overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
+  setTimeout(() => {
+    if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd]), gen);
+  }, THUMBS_AFTER_MS);
   // Opened over a game or a video: the bar comes back with the overview (which leaves its strip
   // free), fading in while it opens — not before it, over the game, and not a second later.
   if (bar.away) bar.setAway(false);
   setForegroundFullscreen(false);
   const fgOk = win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.focus();
-  overview.webContents.send('overview:shown');
   dlog('overview shown; windows=' + windows.length, 'ready=' + ok, 'foreground=' + fgOk, 'visible=' + overview.isVisible());
   dlog(`open timings: workspaces by ${tDesks}ms, windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms later, show+focus ${Date.now() - T2}ms, total ${Date.now() - T0}ms`);
   health.count('overviewOpens');
   if (Date.now() - T0 > 400) health.log(`slow overview open: windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms (ok=${ok}), show+focus ${Date.now() - T2}ms`);
   setTimeout(() => overviewOpen && debugSnapshot('open-' + Date.now()), 1500);
+}
+
+const THUMBS_AFTER_MS = 160; // most of the way is behind them by then
+// The first picture ever of a window; kept only if the usual capture fails (games PrintWindow draws black).
+function keepFront(cap) {
+  if (quitting || thumbCache.has(cap.hwnd)) return;
+  const t = thumbFromCapture(cap);
+  thumbCache.set(cap.hwnd, t);
+  if (overviewOpen && alive(overview)) overview.webContents.send('overview:thumbs', { [cap.hwnd]: t });
 }
 
 // Minimized windows are not drawn by Windows: they keep their last snapshot (see snapshotWindow).
@@ -1156,14 +1206,14 @@ async function fallbackCapture(hwnds, gen) {
 // foreground (Windows refuses SetForegroundWindow to a process that has already lost it —
 // which is what made the wrong window come up before). The overview is always-on-top, so the
 // switch happens unseen under it; the closing animation then flies that window into place.
-const OVERVIEW_CLOSE_MS = 260; // overview.css: --close-ms, plus a frame
+const OVERVIEW_CLOSE_MS = 295; // overview.css: until the preview has given way to the window (285), plus a frame
 function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!overviewOpen) return Promise.resolve();
   overviewOpen = false;
   const gen = ++overviewGen;
   endLivePreviews();
   // "Focus on hover" stays paused until the overview is really gone: with the pointer still over it
-  // (it takes 260 ms to close) Windows would activate the overview again — taking the focus off the
+  // (it takes a moment to close) Windows would activate the overview again — taking the focus off the
   // window just chosen — and when it hid, the focus fell to whatever window came next.
   if (DEBUG_DIR) dlog('overview hide restore=' + restore, 'activate=' + activate, (new Error().stack.split('\n')[2] || '').trim());
   let target = activate;
@@ -1274,6 +1324,13 @@ const switcher = makeSwitcher({
     dlog('switcher activate', hwnd, 'ok=' + ok);
     syncBars();
   },
+  shut: (hwnd) => win32.closeWindow(hwnd),
+  // (Not isTaskWindow: a window that asks "Save?" is disabled meanwhile, and still there.)
+  isThere: (hwnd) => {
+    if (win32.isWindow(hwnd) && win32.isShown(hwnd)) return true;
+    forgetWindow(hwnd);
+    return false;
+  },
   altDown: () => win32.altHeld(),
   ended: () => win32.altTabClosed(),
   pause: (on) => pauseHoverFocus('switcher', on),
@@ -1326,7 +1383,7 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   popoverHideTimer = null;
   const wasVisible = popover.isVisible();
   if (!wasVisible && !overviewOpen) rememberFocus();
-  watchMedia(kind === 'calendar');
+  const mediaKnown = watchMedia(kind === 'calendar');
   watchNotifications(kind === 'calendar');
   pauseHoverFocus('popover', true);
   // Switching calendar <-> quick settings: the window moves, so drop the old card first
@@ -1339,9 +1396,12 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   const b = bar.bounds();
   const x = Math.round(Math.max(b.x + 6, Math.min(b.x + b.width - width - 6, b.x + anchorX - width / 2)));
   popover.setBounds({ x, y: b.y + BAR_H, width, height });
+  if (mediaKnown) {
+    await mediaKnown;
+    if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
+  }
   const ready = rendererReady();
-  mediaShown = kind === 'calendar' ? mediaText(mediaState) : '';
-  popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: volume.getVolume(), wifi: kind === 'quick' && network.hasWifi(), media: kind === 'calendar' ? mediaState : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
+  popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: health.timed('volume', volume.getVolume), wifi: kind === 'quick' && network.hasWifi(), media: kind === 'calendar' ? mediaForPage() : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
   await ready.promise;
   if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
   popover.show();
@@ -1540,47 +1600,54 @@ ipcMain.handle('programs:icon', (_e, key, px) => {
   return exe ? apps.iconAt(exe, Math.min(128, Math.max(16, Math.round(Number(px) || 24)))) : null;
 });
 
-// Media player in the calendar: what is playing is polled while the calendar is open (and the
-// last answer kept, so it shows at once next time); the buttons answer with the new state.
+// Media player in the calendar: media.js tells what is playing while the calendar is open. The cover (some
+// hundred KB) goes to the page only when it has changed.
 let mediaState = null;
-let mediaTimer = null;
-let mediaBusy = false;
-let mediaShown = ''; // what the page has: the state comes with the cover, up to some megabytes, every second
-const mediaText = (s) => JSON.stringify(s && { ...s, art: !!s.art });
-async function pollMedia() {
-  if (mediaBusy) return;
-  mediaBusy = true;
-  try { mediaState = await media.get(); } finally { mediaBusy = false; }
-  if (popoverKind !== 'calendar' || !alive(popover) || mediaText(mediaState) === mediaShown) return;
-  mediaShown = mediaText(mediaState);
-  popover.webContents.send('media:state', mediaState);
+let mediaCoverSent = null;
+let mediaCame = null; // called by the first answer after opening
+const MEDIA_WAIT_MS = 120; // the calendar opens with the player in place; it waits no longer than this for it
+function mediaEntry(s) {
+  if (!s) return null;
+  const e = s.name ? null : notifEntry({ aumid: s.app });
+  const app = s.name || (e && e.name) || s.app.split(/[\\!]/).pop().replace(/\.exe$/i, '');
+  return { ...s, app, title: s.title || (s.artist ? '' : app) };
 }
-// The helper is a whole PowerShell process (tens of MB): stopped after the calendar has been
-// closed for a while, started again the next time it opens.
-const MEDIA_IDLE_STOP_MS = 90000;
-let mediaIdleTimer = null;
+function mediaForPage() {
+  if (!mediaState || mediaState.artKey === mediaCoverSent) return mediaState && { ...mediaState, art: undefined };
+  mediaCoverSent = mediaState.artKey;
+  return mediaState;
+}
+function onMedia(s) {
+  mediaState = mediaEntry(s);
+  if (mediaCame) { mediaCame(); return; } // it goes along with the calendar
+  if (popoverKind === 'calendar' && alive(popover)) popover.webContents.send('media:state', mediaForPage());
+}
+// -> once it is known what plays, or the wait is over
 function watchMedia(on) {
-  clearInterval(mediaTimer);
-  mediaTimer = null;
-  clearTimeout(mediaIdleTimer);
-  mediaIdleTimer = null;
-  if (!on) {
-    mediaIdleTimer = setTimeout(() => { mediaIdleTimer = null; media.stop(); }, MEDIA_IDLE_STOP_MS);
-    return;
-  }
-  pollMedia();
-  mediaTimer = setInterval(pollMedia, 1000);
+  if (mediaCame) mediaCame();
+  if (!on) { media.watch(false); return null; }
+  mediaState = null; // what played the last time is no longer true
+  mediaCoverSent = null;
+  const known = new Promise((resolve) => {
+    const timer = setTimeout(() => mediaCame(), MEDIA_WAIT_MS);
+    mediaCame = () => { clearTimeout(timer); mediaCame = null; resolve(); };
+  });
+  media.watch(false);
+  media.watch(true);
+  return known;
 }
 ipcMain.handle('media:control', async (_e, cmd) => {
   const s = await media.control(cmd);
-  if (s) mediaState = s;
-  mediaShown = ''; // the page has moved ahead of the player: it gets the next state in any case
-  return mediaState;
+  if (!s) return null;
+  mediaState = mediaEntry(s);
+  return mediaForPage();
 });
 
 // Notifications in the calendar: Windows' notification centre, polled while the calendar is open
 // (the last answer kept, so the list shows at once next time). Each one is matched to an app of the
 // catalog for its icon and for opening it.
+// The helper is a whole PowerShell process (tens of MB): stopped after the calendar has been closed for a while.
+const NOTIF_IDLE_STOP_MS = 90000;
 let notifState = null;
 let notifTimer = null;
 let notifBusy = false;
@@ -1617,7 +1684,7 @@ function watchNotifications(on) {
   clearTimeout(notifIdleTimer);
   notifIdleTimer = null;
   if (!on) {
-    notifIdleTimer = setTimeout(() => { notifIdleTimer = null; notifications.stop(); }, MEDIA_IDLE_STOP_MS);
+    notifIdleTimer = setTimeout(() => { notifIdleTimer = null; notifications.stop(); }, NOTIF_IDLE_STOP_MS);
     return;
   }
   pollNotifications();
@@ -1789,11 +1856,11 @@ function applyTaskbar(hide) {
     // (and tell every window, the game too) every 1.5 s. It cannot be seen meanwhile (see veil in
     // win32.js) and is hidden again once no monitor has a fullscreen app: one left running while the user
     // works on another monitor is still a game that must not be disturbed.
-    if (!taskbarWatch) taskbarWatch = setInterval(() => {
+    if (!taskbarWatch) taskbarWatch = setInterval(() => health.timed('taskbar check', () => {
       if (trayPeek) return;
       if (fullscreenAnywhere()) win32.veilTaskbar();
       else if (win32.hideTaskbar()) { health.count('taskbarRehidden'); dlog('taskbar re-hidden'); }
-    }, 1500);
+    }), 1500);
     taskbarHidden = true;
   } else {
     restoreTaskbar();
@@ -2016,6 +2083,7 @@ app.whenReady().then(async () => {
   process.on('unhandledRejection', (e) => health.log('unhandled rejection', (e && e.stack) || String(e)));
   for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, forgetPlaces); // before anyone else hears of it
   health.startHealth(() => app.getAppMetrics(), () => ({ thumbs: thumbCache.size, bars: bars.size, barAway: mainBar ? mainBar.away : false, overviewOpen }));
+  setTimeout(() => { if (!quitting) health.watchFromOutside(win32.threadId()); }, 6000); // not while everything is still coming up
   loadSettings();
   // The two toggles that are also in quick settings live in prefs.json since Gnomish Center;
   // the first start after that takes them over from settings.json.
@@ -2039,6 +2107,8 @@ app.whenReady().then(async () => {
     createPopover();
     setTimeout(syncDesktops, 1500);
     setTimeout(() => { if (!quitting && prefsNow.altTab) switcher.prepare(); }, 2500); // the first Alt+Tab is as quick as the rest
+    media.init(onMedia, slog);
+    setTimeout(() => { if (!quitting) media.prepare(); }, 4000); // the first calendar is as quick as the rest
     wifi.init(slog);
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
@@ -2111,8 +2181,8 @@ app.whenReady().then(async () => {
   screen.on('display-added', () => displaysChanged('added'));
   screen.on('display-removed', () => displaysChanged('removed'));
   setInterval(() => health.timed('sync bar (timer)', syncBars), 1000);
-  setInterval(watchCover, COVER_CHECK_MS);
-  win32.watchWindows(onWindowEvent);
+  setInterval(() => health.timed('cover check', watchCover), COVER_CHECK_MS);
+  win32.watchWindows((kind, hwnd) => health.timed('window event ' + kind, () => onWindowEvent(kind, hwnd)));
   setInterval(() => {
     if (quitting || overviewOpen || !alive(topbar) || fgFullscreen) return; // overview / fullscreen app
     const fg = win32.foregroundWindow();

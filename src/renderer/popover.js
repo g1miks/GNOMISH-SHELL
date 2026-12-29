@@ -7,8 +7,8 @@ let shown = new Date();
 $('#bell').innerHTML = ICONS.bell;
 
 // ---------------------------------------------------------------- media player
-// Under the month. Shown while something plays or is paused; it unfolds after the calendar has
-// appeared, and every change (track, cover, play state) has its own little animation.
+// Under the month. Shown while something plays or is paused: there already when the calendar opens, unfolding
+// when something starts later. Every change (track, cover, play state) has its own little animation.
 // Windows' "show animations" off, or the shell's own animations switched off in Gnomish Center.
 const reduceMotion = { get matches() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion'); } };
 const mediaWrap = $('#media-wrap');
@@ -20,8 +20,7 @@ $('#media-toggle .ic-pause').innerHTML = ICONS.pause;
 $('#media-art').innerHTML = ICONS.music;
 
 let media = null;        // what is shown
-let latestMedia = null;  // last state received (also while the player is not live yet)
-let mediaLive = false;   // the calendar is on screen and its opening animation is done
+let mediaLive = false;   // the calendar is on screen, or about to be
 let mediaArtKey = null;
 let mediaTextKey = null;
 let swapDir = 1;         // track change slides left (next) or right (previous)
@@ -50,39 +49,97 @@ function resetMedia() {
   mediaLive = false;
   media = null;
   mediaWrap.classList.add('instant');
-  mediaWrap.classList.remove('open');
+  mediaWrap.classList.remove('open', 'there');
   void mediaWrap.offsetWidth;
   mediaWrap.classList.remove('instant');
   mediaArtKey = null;
   mediaTextKey = null;
   for (const l of document.querySelectorAll('#media-art .layer, #media-bg .layer')) l.remove();
-  cancelAnimationFrame(progressRaf);
-  progressRaf = 0;
+  stopMotion();
 }
 
-// Cover and the blurred backdrop: the new one comes in over the old, which then goes.
-function setArt(url) {
-  const art = $('#media-art');
+// The cover arrives as large as the program gave it (often 1280 x 720). It is decoded off the page's thread and
+// made small once: one picture for the frame, and a tiny blurred one that is stretched into the backdrop.
+// (A CSS blur is worked out again for every frame that moves, some 200 times a second on a fast monitor.)
+const COVER = 58, BACK_W = 88, BACK_H = 64;
+let covers = { key: null, ready: null }; // the last one is kept: the calendar opens with it
+function coverCanvas(bitmap, w, h, bleed, filter) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); // tiny: not worth waking the graphics card for
+  if (filter) ctx.filter = filter;
+  const k = Math.max((w + 2 * bleed) / bitmap.width, (h + 2 * bleed) / bitmap.height);
+  ctx.drawImage(bitmap, (w - bitmap.width * k) / 2, (h - bitmap.height * k) / 2, bitmap.width * k, bitmap.height * k);
+  return c;
+}
+function loadCover(key, url) {
+  if (covers.key === key) return covers.ready;
+  const ready = (async () => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const px = Math.round(COVER * (window.devicePixelRatio || 1));
+    const k = Math.max(px / img.naturalWidth, px / img.naturalHeight);
+    const small = await createImageBitmap(img, { resizeWidth: Math.max(1, Math.round(img.naturalWidth * k)), resizeHeight: Math.max(1, Math.round(img.naturalHeight * k)), resizeQuality: 'high' });
+    const made = { cover: coverCanvas(small, px, px, 0), back: coverCanvas(small, BACK_W, BACK_H, 10, 'blur(6px) saturate(1.9)') };
+    small.close();
+    return made;
+  })().catch(() => null); // not a picture
+  covers = { key, ready };
+  return ready;
+}
+// The new cover and backdrop come in over the old ones, which then go. at once: with the calendar itself.
+async function setArt(key, url, atOnce) {
+  const made = key ? await loadCover(key, url) : null;
+  if (mediaArtKey !== key) return; // overtaken by a newer one
+  const art = $('#media-art'), bg = $('#media-bg');
   for (const old of art.querySelectorAll('.layer:not(.out)')) {
     old.classList.remove('in');
     old.classList.add('out');
     setTimeout(() => old.remove(), 300);
   }
-  const bg = $('#media-bg');
   for (const old of bg.querySelectorAll('.layer')) {
     old.classList.remove('on');
     setTimeout(() => old.remove(), 750);
   }
-  if (!url) return;
-  const cover = document.createElement('div');
-  cover.className = 'layer in';
-  cover.style.backgroundImage = `url("${url}")`;
-  art.appendChild(cover);
-  const back = document.createElement('div');
-  back.className = 'layer';
-  back.style.backgroundImage = `url("${url}")`;
-  bg.appendChild(back);
-  requestAnimationFrame(() => requestAnimationFrame(() => back.classList.add('on')));
+  if (!made) return;
+  made.cover.className = atOnce ? 'layer' : 'layer in';
+  art.appendChild(made.cover);
+  made.back.className = atOnce ? 'layer on' : 'layer';
+  bg.appendChild(made.back);
+  moveBackdrop();
+  if (!atOnce) requestAnimationFrame(() => requestAnimationFrame(() => made.back.classList.add('on')));
+}
+
+// The equalizer and the drifting backdrop, moved together a fixed number of times a second and not with
+// every frame of the monitor: the whole see-through window is put together anew each time.
+const MOTION_MS = 40;
+const DRIFT_S = 16;
+const BARS = [...document.querySelectorAll('.eq i')].map((el, i) => ({ el, period: [820, 620, 980, 720][i], ahead: [0, 300, 120, 480][i] }));
+let motionTimer = null;
+const swing = (t, period) => 0.5 - 0.5 * Math.cos(Math.PI * t / period); // 0 -> 1 -> 0, eased
+function moveBackdrop() {
+  const p = reduceMotion.matches ? 0 : swing(performance.now() / 1000, DRIFT_S);
+  for (const l of document.querySelectorAll('#media-bg .layer')) l.style.transform = `scale(${1.05 + 0.25 * p}) rotate(${10 * p}deg) translate(${12 * p}px, ${-8 * p}px)`;
+}
+function motion() {
+  const now = performance.now();
+  for (const b of BARS) b.el.style.transform = `scaleY(${(0.2 + 0.8 * swing(now + b.ahead, b.period)).toFixed(3)})`;
+  moveBackdrop();
+}
+function syncMotion() {
+  const on = !!media && media.status === 'playing' && mediaLive && !reduceMotion.matches;
+  if (on === !!motionTimer) return;
+  clearInterval(motionTimer);
+  motionTimer = on ? setInterval(motion, MOTION_MS) : null;
+  if (!on) for (const b of BARS) b.el.style.transform = '';
+}
+function stopMotion() {
+  mediaLive = false;
+  clearTimeout(progressTimer);
+  progressTimer = null;
+  syncMotion();
 }
 
 // Title and artist: the old ones slide out, the new ones slide in from the other side.
@@ -114,43 +171,51 @@ function setText(title, artist, animated) {
   }).catch(() => { /* cancelled */ });
 }
 
-// Progress: apps report the position only when something happens, so it is moved on here,
-// every frame while playing. Big jumps (new track, seek) glide instead of snapping.
-let progressRaf = 0;
+// Progress: apps report the position only when something happens, so it is moved on here, as often as the
+// bar gets half a pixel longer or the time changes. Big jumps (new track, seek) glide instead of snapping.
+let progressTimer = null;
 let lastFrac = 0;
-let glideUntil = 0;
 const fmtTime = (s) => { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function mediaPosition(m) {
-  const moving = m.status === 'playing' && m.updated ? (Date.now() - m.updated) / 1000 : 0;
+  const moving = m.status === 'playing' && m.updated ? (Date.now() - m.updated) / 1000 * (m.rate || 1) : 0;
   return Math.min(m.duration, Math.max(0, m.position + moving));
 }
 function tickProgress() {
-  progressRaf = 0;
+  clearTimeout(progressTimer);
+  progressTimer = null;
   if (!media || !media.duration) return;
-  const frac = mediaPosition(media) / media.duration;
-  const now = performance.now();
-  if (Math.abs(frac - lastFrac) > 0.03) glideUntil = now + 450;
+  const at = mediaPosition(media);
+  const frac = at / media.duration;
   const fill = $('#media-fill');
-  fill.style.transition = now < glideUntil && !reduceMotion.matches ? 'transform 450ms cubic-bezier(0.2, 0.9, 0.25, 1)' : 'none';
+  if (Math.abs(frac - lastFrac) > 0.03) {
+    fill.style.transition = reduceMotion.matches || !mediaWrap.classList.contains('open') ? 'none' : 'transform 450ms cubic-bezier(0.2, 0.9, 0.25, 1)';
+    setTimeout(() => { fill.style.transition = 'none'; }, 460);
+  }
   fill.style.transform = `scaleX(${frac})`;
   lastFrac = frac;
-  const pos = fmtTime(frac * media.duration);
+  const pos = fmtTime(at);
   if ($('#media-pos').textContent !== pos) $('#media-pos').textContent = pos;
-  if (media.status === 'playing' && mediaLive) progressRaf = requestAnimationFrame(tickProgress);
+  if (media.status !== 'playing' || !mediaLive) return;
+  const rate = media.rate || 1;
+  const second = (1 - at % 1) / rate * 1000 + 5;
+  const halfPixel = media.duration / rate / (244 * 2 * (window.devicePixelRatio || 1)) * 1000;
+  progressTimer = setTimeout(tickProgress, Math.max(MOTION_MS, Math.min(second, halfPixel)));
 }
 
-function renderMedia(s) {
-  latestMedia = s;
-  if (!mediaLive) return;
+// atOnce: the calendar is just opening, and the player is a part of it. -> when its cover is ready
+function renderMedia(s, atOnce = false) {
+  if (!mediaLive) return null;
   const next = s && (s.status === 'playing' || s.status === 'paused') && (s.title || s.artist) ? s : null;
   const wasOpen = mediaWrap.classList.contains('open');
   media = next;
-  if (!media) { setMediaOpen(false); return; }
+  if (!media) { syncMotion(); setMediaOpen(false); return null; }
 
   $('#media-app').textContent = media.app || '';
   setText(media.title || media.artist, media.title ? media.artist : '', wasOpen);
-  const artKey = media.art ? media.artKey : '';
-  if (artKey !== mediaArtKey) { mediaArtKey = artKey; setArt(media.art); }
+  // (The picture itself comes only with the first state that has it.)
+  const artKey = media.artKey || '';
+  let cover = null;
+  if (artKey !== mediaArtKey) { mediaArtKey = artKey; cover = setArt(artKey, media.art, atOnce); }
 
   const playing = media.status === 'playing';
   mediaCard.classList.toggle('paused', !playing);
@@ -163,9 +228,16 @@ function renderMedia(s) {
   $('#media-progress').hidden = !media.duration;
   if (media.duration) {
     $('#media-dur').textContent = fmtTime(media.duration);
-    if (!progressRaf) tickProgress();
+    tickProgress();
   }
-  setMediaOpen(true);
+  syncMotion();
+  if (atOnce) {
+    mediaWrap.classList.add('instant');
+    mediaWrap.classList.add('open', 'there');
+    void mediaWrap.offsetWidth;
+    mediaWrap.classList.remove('instant');
+  } else setMediaOpen(true);
+  return cover;
 }
 
 async function mediaCommand(cmd) {
@@ -196,7 +268,7 @@ $('#media-prev').onclick = (e) => {
   mediaCommand('prev');
 };
 $('#media-next').onclick = (e) => { nudge(e.currentTarget, 1); swapDir = 1; mediaCommand('next'); };
-api.on('media:state', renderMedia);
+api.on('media:state', (s) => renderMedia(s));
 $('#prev').innerHTML = ICONS.back;
 $('#next').innerHTML = ICONS.next;
 $('#prev').onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() - 1, 1); renderCalendar('prev'); };
@@ -1060,15 +1132,15 @@ function sleepSoon() {
   clearTimeout(sleepTimer);
   sleepTimer = setTimeout(() => {
     document.documentElement.classList.add('asleep');
-    resetMedia(); // also stops the progress loop
+    resetMedia();
   }, 400);
 }
 
+const COVER_WAIT_MS = 80;
 api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, wifi, media: mediaNow, notifications: notifNow, token }) => {
   wake();
   resetMedia();
   if (kind === 'calendar') { notifKey = ''; renderNotifications(notifNow); }
-  latestMedia = kind === 'calendar' ? mediaNow : null;
   state = { taskbarHidden, darkStyle, focusOnHover, volume };
   for (const id of ['calendar-panel', 'quick-panel']) {
     const card = document.getElementById(id);
@@ -1079,24 +1151,19 @@ api.on('popover:show', ({ kind, taskbarHidden, darkStyle, focusOnHover, volume, 
   card.classList.remove('leaving');
   if (kind === 'calendar') { shown = new Date(); renderCalendar(); } else { showView('toggles'); renderToggles(); wifiOpened(wifi); }
   card.hidden = false;
+  let cover = null;
+  if (kind === 'calendar') { mediaLive = true; cover = renderMedia(mediaNow, true); }
   fitWindow();
   // The window is shown only after this: its first frame is the hidden card, never the old one.
   void card.offsetWidth;
-  api.ready(token);
+  if (cover) Promise.race([cover, new Promise((r) => setTimeout(r, COVER_WAIT_MS))]).then(() => api.ready(token));
+  else api.ready(token);
 });
 
 // Now on screen: the card eases in (two frames, so the hidden state is painted first).
 api.on('popover:shown', () => {
   const card = document.querySelector('.card:not([hidden])');
   if (card) requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('shown')));
-  // The player unfolds once the calendar itself has eased in.
-  if (card && card.id === 'calendar-panel') {
-    setTimeout(() => {
-      if (card.hidden || !card.classList.contains('shown')) return;
-      mediaLive = true;
-      renderMedia(latestMedia);
-    }, 220);
-  }
 });
 
 // Closing: the card fades up and out; the main process hides the window right after.
@@ -1106,7 +1173,7 @@ api.on('popover:hide', () => {
   if (!card) return;
   card.classList.add('leaving');
   card.classList.remove('shown');
-  mediaLive = false;
+  stopMotion();
   watchDevices(false);
   watchNetworks(false);
   closeNetwork();

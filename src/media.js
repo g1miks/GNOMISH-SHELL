@@ -1,71 +1,56 @@
-// What is playing, through media-helper.ps1 (Windows' system media sessions are WinRT, reachable
-// from PowerShell but not from koffi). The helper is started on first use and kept running;
-// requests go one at a time and each gets exactly one JSON line back.
-const { spawn } = require('child_process');
+// What is playing, for the player in the calendar: media-worker.js asks Windows. Nothing is asked while the
+// calendar is closed; the thread stays, so that the player is there at once when it opens.
 const path = require('path');
+const { Worker } = require('worker_threads');
 
-const TIMEOUT_MS = 6000; // first answer includes PowerShell start-up (~1 s)
-let proc = null;
-let buf = '';
-const queue = []; // { resolve, timer }
-let art = { key: '', url: null }; // the helper only sends a cover when it changes
+const ANSWER_MS = 5000;
+let worker = null;
+let watching = false;
+let seq = 0;
+let onState = () => {};
+let log = () => {};
+const pending = new Map(); // id -> { resolve, timer }
 
-function start() {
-  if (proc) return;
-  proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'media-helper.ps1')],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-  proc.stdout.setEncoding('utf8');
-  proc.stdout.on('data', (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      const req = queue.shift();
-      if (req) { clearTimeout(req.timer); req.resolve(parse(line)); }
-    }
+function prepare() {
+  if (worker) return;
+  const w = worker = new Worker(path.join(__dirname, 'media-worker.js'));
+  w.on('message', (m) => {
+    if (m.error) log('media worker:', m.error);
+    else if (m.id) settle(m.id, m.state);
+    else if (watching) onState(m.state);
   });
-  proc.stdin.on('error', () => { /* helper gone; 'exit' cleans up */ });
-  const p = proc;
-  p.on('error', () => p.emit('exit')); // PowerShell could not be started
-  p.once('exit', () => {
-    proc = null;
-    buf = '';
-    art = { key: '', url: null };
-    for (const req of queue.splice(0)) { clearTimeout(req.timer); req.resolve(null); }
+  w.on('error', (e) => log('media worker failed:', (e && e.stack) || String(e)));
+  w.on('exit', () => {
+    if (worker === w) worker = null; // started again the next time the calendar opens
+    for (const id of [...pending.keys()]) settle(id, null);
   });
+  w.unref();
 }
-
-// -> { app, title, artist, status, canPrev, canNext, canPlayPause, artKey, art } or null
-function parse(line) {
-  try {
-    const s = JSON.parse(line).session;
-    if (!s) return null;
-    if (s.art !== undefined) art = { key: s.artKey, url: s.art || null };
-    s.art = s.artKey && s.artKey === art.key ? art.url : null;
-    return s;
-  } catch { return null; }
+function settle(id, state) {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  clearTimeout(p.timer);
+  p.resolve(state);
 }
-
-function send(cmd) {
-  start();
+// listener(state or null): at once when watching begins, then whenever it changes
+function init(listener, logFn) { onState = listener; log = logFn; }
+function watch(on) {
+  if (on === watching) return;
+  watching = on;
+  if (on) prepare();
+  if (worker) worker.postMessage({ watch: on });
+}
+// 'toggle' -> the new state; 'next' | 'prev' -> null, the new track comes to the listener
+function control(cmd) {
+  if (!['toggle', 'next', 'prev'].includes(cmd)) return Promise.resolve(null);
+  prepare();
   return new Promise((resolve) => {
-    // A helper that stops answering is restarted rather than left to desync the queue.
-    const timer = setTimeout(() => { stop(); resolve(null); }, TIMEOUT_MS);
-    queue.push({ resolve, timer });
-    proc.stdin.write(cmd + '\n');
+    const id = ++seq;
+    pending.set(id, { resolve, timer: setTimeout(() => settle(id, null), ANSWER_MS) });
+    worker.postMessage({ id, cmd });
   });
 }
+function stop() { watching = false; if (worker) worker.postMessage('stop'); }
 
-function stop() {
-  if (!proc) return;
-  try { proc.stdin.end(); } catch { /* already closed */ }
-  try { proc.kill(); } catch { /* already gone */ }
-}
-
-module.exports = {
-  get: () => send('get'),
-  // 'toggle' | 'next' | 'prev' -> the new state
-  control: (cmd) => (['toggle', 'next', 'prev'].includes(cmd) ? send(cmd) : Promise.resolve(null)),
-  stop,
-};
+module.exports = { init, prepare, watch, control, stop };

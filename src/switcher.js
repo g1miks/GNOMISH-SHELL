@@ -6,8 +6,10 @@ const { order } = require('./alttab');
 
 const SHOW_AFTER_MS = 45; // a really quick Alt+Tab is over by then; Windows' timers make it 45-60. All is ready long before (5-15 ms)
 const CLOSE_MS = 105;      // switcher.css: --close-ms, plus a frame
+const ASKED_MS = 900;    // a window that is still there by then asks something ("Save?"), or takes its time
+const GONE_MS = 500;     // Alt let go right after: whether the window goes, or wants to be seen
 
-// d: { createWindow, windows, current, place, icon, ready, picture, live, endLive, refresh, activate, altDown, ended, pause, log }
+// d: { createWindow, windows, current, place, icon, ready, picture, live, endLive, refresh, activate, shut, isThere, altDown, ended, pause, log }
 module.exports = function makeSwitcher(d) {
   let win = null;
   let now = null; // { list, index, shown }
@@ -90,7 +92,43 @@ module.exports = function makeSwitcher(d) {
     if (!now) return;
     const w = now.list[now.index];
     end(told);
-    if (w) d.activate(w.hwnd);
+    if (!w) return;
+    if (!w.shutAt) { d.activate(w.hwnd); return; }
+    // It was told to close: on its way out there is nothing to bring forward.
+    const until = Date.now() + GONE_MS;
+    const look = () => {
+      if (now || !d.isThere(w.hwnd)) return;
+      if (Date.now() < until) setTimeout(look, 30); else d.activate(w.hwnd);
+    };
+    look();
+  }
+
+  // Closes a window; the panel stays. One that asks something first stays on it, to be chosen.
+  function shut(hwnd) {
+    const s = now;
+    const w = s && s.shown && s.list.find((x) => x.hwnd === hwnd);
+    if (!w || (w.shutAt && Date.now() - w.shutAt < ASKED_MS)) return;
+    const watched = !!w.shutAt;
+    w.shutAt = Date.now();
+    if (!d.shut(hwnd)) { w.shutAt = 0; return; } // it runs as administrator
+    send('switcher:shutting', { hwnd, on: true });
+    if (watched) return;
+    let told = true;
+    const look = () => {
+      if (now !== s) return;
+      if (!d.isThere(hwnd)) { remove(s, w); return; }
+      const waiting = Date.now() - w.shutAt < ASKED_MS;
+      if (waiting !== told) { told = waiting; send('switcher:shutting', { hwnd, on: waiting }); }
+      setTimeout(look, waiting ? 30 : 150);
+    };
+    look();
+  }
+  function remove(s, w) {
+    const i = s.list.indexOf(w);
+    s.list.splice(i, 1);
+    if (!s.list.length) { end(); return; }
+    if (i < s.index || s.index === s.list.length) s.index--;
+    send('switcher:remove', { hwnd: w.hwnd, index: s.index });
   }
 
   // What the keyboard hook says.
@@ -98,6 +136,7 @@ module.exports = function makeSwitcher(d) {
     if (what === 'commit') return commit(true);
     if (what === 'cancel') return end(true);
     if (what === 'up' || what === 'down') return send('switcher:row', what === 'up' ? -1 : 1);
+    if (what === 'shut') return now && shut(now.list[now.index].hwnd);
     const dir = what === 'prev' ? -1 : 1;
     if (!now) return start(dir);
     now.index = (now.index + dir + now.list.length) % now.list.length;
@@ -105,8 +144,10 @@ module.exports = function makeSwitcher(d) {
   }
 
   const mine = (e) => alive() && e.sender === win.webContents && now;
-  ipcMain.on('switcher:point', (e, i) => { if (mine(e) && now.list[i]) now.index = i; });
-  ipcMain.on('switcher:pick', (e, i) => { if (mine(e) && now.list[i]) { now.index = i; commit(); } });
+  const at = (hwnd) => now.list.findIndex((w) => w.hwnd === hwnd);
+  ipcMain.on('switcher:point', (e, hwnd) => { if (mine(e) && at(hwnd) >= 0) now.index = at(hwnd); });
+  ipcMain.on('switcher:pick', (e, hwnd) => { if (mine(e) && at(hwnd) >= 0) { now.index = at(hwnd); commit(); } });
+  ipcMain.on('switcher:shut', (e, hwnd) => { if (mine(e)) shut(hwnd); });
   ipcMain.on('switcher:cancel', (e) => { if (mine(e)) end(); });
   ipcMain.handle('switcher:live', (e, widths) => (mine(e) ? d.live(widths) : null));
 

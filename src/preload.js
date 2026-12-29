@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 
+// A port of the capture helper, for the overview (see showShot in overview.js): ports go to a page only this way.
+ipcRenderer.on('front:port', (e) => window.postMessage('front:port', '*', e.ports));
+
 contextBridge.exposeInMainWorld('shellApi', {
   tip: invoke('tip:show'),
   toggleOverview: invoke('overview:toggle'),
@@ -17,8 +20,9 @@ contextBridge.exposeInMainWorld('shellApi', {
   stepDesk: invoke('desks:step'),
   desks: invoke('desks:get'),
   switcherLive: invoke('switcher:live'),
-  switcherPoint: (i) => ipcRenderer.send('switcher:point', i),
-  switcherPick: (i) => ipcRenderer.send('switcher:pick', i),
+  switcherPoint: (hwnd) => ipcRenderer.send('switcher:point', hwnd),
+  switcherPick: (hwnd) => ipcRenderer.send('switcher:pick', hwnd),
+  switcherShut: (hwnd) => ipcRenderer.send('switcher:shut', hwnd),
   switcherCancel: () => ipcRenderer.send('switcher:cancel'),
   listApps: invoke('apps:list'),
   hideApp: invoke('apps:hide'),
@@ -73,7 +77,7 @@ contextBridge.exposeInMainWorld('shellApi', {
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
       'battery:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
       'desks:state', 'overview:desks', 'overview:step', 'overview:front',
-      'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:close'];
+      'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:shutting', 'switcher:remove', 'switcher:close'];
     if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
