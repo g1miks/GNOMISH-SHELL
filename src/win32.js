@@ -101,6 +101,7 @@ const DWMWA_CLOAKED = 14;
 const SW_HIDE = 0;
 const SW_SHOW = 5;
 const SW_RESTORE = 9;
+const SW_SHOWNA = 8;
 const WM_CLOSE = 0x0010;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
@@ -188,11 +189,17 @@ function listWindows(excludeHwnds = [], everywhere = false) {
   return out; // already in Z-order, topmost first
 }
 
-// SetForegroundWindow is refused for background processes; borrowing the
-// foreground thread's input state is the usual way around that.
+// SetForegroundWindow is refused for background processes, but not for the one that pressed the last key: a key
+// that means nothing is enough. Nothing here waits for the other program: a game that is loading, or coming back
+// from being minimized, does not answer for seconds, and the whole shell stood still with it.
+// The last resort is borrowing the foreground thread's input state, which does wait for both programs.
 function forceForeground(hwnd) {
   if (!IsWindow(hwnd)) return false;
-  if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+  if (SetForegroundWindow(hwnd)) return cameForward(hwnd);
+  keybd_event(VK_MASK, 0, 0, 0);
+  keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+  if (SetForegroundWindow(hwnd)) return cameForward(hwnd);
   const fg = GetForegroundWindow();
   const fgThread = fg ? GetWindowThreadProcessId(fg, [0]) : 0;
   const me = GetCurrentThreadId();
@@ -202,6 +209,20 @@ function forceForeground(hwnd) {
   const ok = SetForegroundWindow(hwnd);
   if (attach) AttachThreadInput(fgThread, me, false);
   return ok;
+}
+// The switch takes a moment (a frame or so); callers look at what is in front right after. A window that does not
+// answer comes when it can.
+const Sleep = koffi.load('kernel32.dll').func('void __stdcall Sleep(uint32 ms)');
+function cameForward(hwnd) {
+  for (const t0 = Date.now(); GetForegroundWindow() !== hwnd && Date.now() - t0 < 30;) Sleep(1);
+  return true;
+}
+
+// Electron hides the inner window that takes the mouse together with its window, but showInactive() does not show
+// it again; without it a window that never takes the focus gets every mouse move and not one click.
+function letClicksIn(hwnd) {
+  const inner = FindWindowExW(hwnd, 0, 'Chrome_RenderWidgetHostHWND', null);
+  if (inner) ShowWindow(inner, SW_SHOWNA);
 }
 
 // The process a window belongs to; 0 for a Store app, whose window is its host's (see appPath).
@@ -1109,6 +1130,7 @@ module.exports = {
   threadId: () => GetCurrentThreadId(),
   listWindows,
   forceForeground,
+  letClicksIn,
   closeWindow,
   isShown,
   windowPid,

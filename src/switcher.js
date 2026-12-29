@@ -9,7 +9,7 @@ const CLOSE_MS = 105;      // switcher.css: --close-ms, plus a frame
 const ASKED_MS = 900;    // a window that is still there by then asks something ("Save?"), or takes its time
 const GONE_MS = 500;     // Alt let go right after: whether the window goes, or wants to be seen
 
-// d: { createWindow, windows, current, place, icon, ready, picture, live, endLive, refresh, activate, shut, isThere, altDown, ended, pause, log }
+// d: { createWindow, windows, current, place, icon, ready, letClicksIn, picture, live, endLive, refresh, activate, shut, isThere, altDown, ended, pause, log }
 module.exports = function makeSwitcher(d) {
   let win = null;
   let now = null; // { list, index, shown }
@@ -59,6 +59,7 @@ module.exports = function makeSwitcher(d) {
     d.pause(true);
     up = true;
     win.showInactive();
+    d.letClicksIn(win);
     win.moveTop();
     s.shown = true;
     send('switcher:shown');

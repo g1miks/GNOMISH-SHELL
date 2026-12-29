@@ -791,7 +791,7 @@ async function stepOne(dir, carry) {
   if (carry && !hwnd) return;
   if (hwnd) await desktops.move(hwnd, to);
   await desktops.go(to, !hwnd);
-  if (hwnd) { win32.forceForeground(hwnd); return; }
+  if (hwnd) { bringForward(hwnd); return; }
   // Windows can leave the focus with a window of the workspace just left, unseen: typing would go there.
   const now = win32.foregroundWindow();
   if (!overviewOpen && (!now || win32.isAway(now))) win32.forceForeground(topWindow() || (win32.desktopHost() || {}).hwnd || 0);
@@ -1226,7 +1226,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!target && restore && desktops.state) target = topWindow() || (win32.desktopHost() || {}).hwnd || 0;
   if (target) {
     const tf = Date.now();
-    const ok = win32.forceForeground(target);
+    const ok = bringForward(target);
     dlog('forceForeground took ' + (Date.now() - tf) + 'ms');
     dlog('activate', target, 'ok=' + ok, 'fg=' + win32.foregroundWindow());
     // Back to a game or a video: the bar goes away now, not when the focus event comes round.
@@ -1305,6 +1305,7 @@ const switcher = makeSwitcher({
   },
   icon: (exe, scale) => apps.iconAt(exe, Math.round(48 * scale)),
   ready: () => rendererReady(400),
+  letClicksIn: (win) => win32.letClicksIn(win32.hwndFromBuffer(win.getNativeWindowHandle())),
   picture: (hwnd) => { if (rawShot) keepRawShot(); return thumbCache.get(hwnd); },
   live: (widths) => startLivePreviews('switcher', widths),
   endLive: () => livePreviews.close('switcher'),
@@ -1321,7 +1322,7 @@ const switcher = makeSwitcher({
   },
   activate: (hwnd) => {
     if (overviewOpen) { hideOverview({ restore: false, activate: hwnd }); return; }
-    const ok = win32.forceForeground(hwnd);
+    const ok = bringForward(hwnd);
     dlog('switcher activate', hwnd, 'ok=' + ok);
     syncBars();
   },
@@ -1346,7 +1347,7 @@ function rememberFocus() {
 }
 const canGoBack = () => !!previousFocus && win32.isWindow(previousFocus) && !win32.isAway(previousFocus);
 function restoreFocus() {
-  if (canGoBack()) win32.forceForeground(previousFocus);
+  if (canGoBack()) bringForward(previousFocus);
 }
 
 // ---------------------------------------------------------------- popover (calendar / quick settings)
@@ -2027,6 +2028,27 @@ function applyHoverFocus() {
 function pauseHoverFocus(reason, paused) {
   if (paused) hoverPauses.add(reason); else hoverPauses.delete(reason);
   applyHoverFocus();
+}
+
+// Brings somebody's window forward. Focus on hover waits until it is there (a game that is loading takes its time)
+// and until the mouse is really moved: the window under a mouse lying still would take the focus right back.
+const HOVER_LOOK_MS = 60, HOVER_MOVED_PX = 4, COMES_FORWARD_MS = 5000;
+let hoverWait = null;
+function bringForward(hwnd) {
+  const from = win32.foregroundWindow(), at = win32.cursorPos(), t0 = Date.now();
+  if (settings.focusOnHover) {
+    pauseHoverFocus('switch', true);
+    clearInterval(hoverWait);
+    hoverWait = setInterval(() => {
+      const fg = win32.foregroundWindow(), p = win32.cursorPos();
+      const coming = fg !== hwnd && (!fg || fg === from) && win32.isWindow(hwnd) && Date.now() - t0 < COMES_FORWARD_MS;
+      const still = at && p && Math.abs(p.x - at.x) <= HOVER_MOVED_PX && Math.abs(p.y - at.y) <= HOVER_MOVED_PX;
+      if (!quitting && (coming || still)) return;
+      clearInterval(hoverWait);
+      if (!quitting) pauseHoverFocus('switch', false);
+    }, HOVER_LOOK_MS);
+  }
+  return health.timed('bring window forward', () => win32.forceForeground(hwnd));
 }
 
 // ---------------------------------------------------------------- lifecycle
