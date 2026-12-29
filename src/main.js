@@ -1224,7 +1224,10 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   // That one was closed, or moved to another workspace: the next one here, or the desktop. (Not whatever Windows
   // finds, and not the moved one: the focus would take the user along to its workspace.)
   if (!target && restore && desktops.state) target = topWindow() || (win32.desktopHost() || {}).hwnd || 0;
-  if (target) {
+  // A game takes the graphics card for itself the moment it is in front: with it still under the overview, the flight
+  // back came down to a dozen frames a second. So it gets the focus as the flight lands.
+  const late = target && overview.isVisible() && win32.coversMonitor(target);
+  const focusTarget = () => {
     const tf = Date.now();
     const ok = bringForward(target);
     dlog('forceForeground took ' + (Date.now() - tf) + 'ms');
@@ -1232,7 +1235,8 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
     // Back to a game or a video: the bar goes away now, not when the focus event comes round.
     syncBars();
     setTimeout(() => dlog('after close: fg=' + win32.foregroundWindow(), 'target=' + target), OVERVIEW_CLOSE_MS + 200);
-  }
+  };
+  if (target && !late) focusTarget();
   toBars('overview:state', false);
   // Closed before it ever appeared (still collecting windows): nothing to animate.
   if (!overview.isVisible()) {
@@ -1246,6 +1250,8 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
     const timer = setTimeout(() => {
       overviewHideTimer = null;
       if (gen === overviewGen && !overviewOpen && alive(overview)) {
+        // (Unless the user has gone to another window meanwhile.)
+        if (late && [0, win32.hwndFromBuffer(overview.getNativeWindowHandle())].includes(win32.foregroundWindow())) focusTarget();
         overview.hide();
         wakeWindowsSoon();
         resumeHoverWhenGone('overview', overview, () => !overviewOpen);

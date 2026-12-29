@@ -258,7 +258,8 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
   /* --spread: the dock widens while icons swell (set by overview.js), staying centred. */
   padding: 8px calc(8px + var(--spread, 0) * 1px); border-radius: 26px;
   background: var(--dash-bg);
-  backdrop-filter: blur(18px);
+  /* No backdrop-filter: what lies under the dock is a smooth gradient, so it showed nothing, and blurring that
+     anew in every frame of the flight cost most of its frames while a game had the graphics card busy. */
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   transition: opacity 220ms var(--ease), transform var(--open-ms) var(--glide);
   z-index: 5;
@@ -341,6 +342,11 @@ body.pre-open .win.nopic, body.closing .win.nopic { opacity: 0; }
 body.pre-open .win :is(.appicon, .title, .close), body.closing .win :is(.appicon, .title, .close) { opacity: 0; }
 body.pre-open #app-grid, body.closing #app-grid { opacity: 0; }
 body.closing .win { transition-duration: var(--close-ms); }
+/* No shadows in flight, for the same reason (each is drawn at the size of a whole window); they come up at rest. */
+body:not(.settled) #wallpaper, body:not(.settled) .win:not(:hover, .selected) .frame { box-shadow: none; }
+body:not(.settled) .win .appicon { filter: none; }
+body:not(.settled) #wallpaper { transition: opacity 110ms linear; }
+body:not(.settled) .win .frame { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease); }
 body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
 body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid { transition-duration: 160ms; }
 
