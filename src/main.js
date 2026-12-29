@@ -964,7 +964,7 @@ ipcMain.on('diag:frames', (_e, info) => {
 });
 function onWindowEvent(kind, hwnd) {
   if (kind === 'uncloak' || kind === 'foreground') desktops.stir();
-  if (kind === 'uncloak') return centreToast(hwnd);
+  if (kind === 'uncloak') return win32.isStartMenu(hwnd) ? onStartMenu() : centreToast(hwnd);
   if (kind === 'minimize') return snapshotWindow(hwnd, true);
   if (kind === 'movestart') { draggingHwnd = hwnd; return; }
   if (kind === 'moveend') { draggingHwnd = 0; keepBelowBar(hwnd); return; }
@@ -1341,7 +1341,7 @@ const switcher = makeSwitcher({
 let previousFocus = 0;
 function rememberFocus() {
   const fg = win32.foregroundWindow();
-  if (fg && !ownHwnds().includes(fg)) previousFocus = fg;
+  if (fg && !ownHwnds().includes(fg)) previousFocus = win32.isStartOrSearch(fg) ? topWindow() : fg;
 }
 const canGoBack = () => !!previousFocus && win32.isWindow(previousFocus) && !win32.isAway(previousFocus);
 function restoreFocus() {
@@ -1898,9 +1898,60 @@ function syncSuperHook() {
     if (superHooked === wanted) return;
     superHooked = wanted;
     if (!superHooked) { win32.stopSuperHook(); slog('super key hook: off'); return; }
-    const where = await win32.startSuperHook(() => toggleOverview(), (what) => { if (!quitting && restCreated) switcher.key(what); });
-    slog('super key hook: ' + where);
-    if (!where) console.warn('Super key hook unavailable; use Alt+F1');
+    await hookKeys();
+  }).catch((e) => slog('super key hook failed:', e.message));
+}
+async function hookKeys() {
+  const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); });
+  slog('super key hook: ' + where);
+  if (!where) console.warn('Super key hook unavailable; use Alt+F1');
+}
+let superTapAt = 0, startTakenAt = 0;
+function onSuperTap() {
+  if (Date.now() - startTakenAt < 1000) return; // the same press, told late: see onStartMenu
+  superTapAt = Date.now();
+  toggleOverview();
+}
+// Start opened although Win is the overview's: the hook did not get that press in time, or at all (see
+// whyStartOpened in supertap.js). Start is closed, and what Win stands for is done all the same.
+const REHOOK_MS = 10 * 60 * 1000, START_CLOSES_MS = 600;
+let rehookedAt = 0, startClosing = false;
+async function swapStartFor(wanted) {
+  startClosing = true;
+  try {
+    win32.closeStart();
+    // Opened before Start is gone, the overview would not get the focus.
+    for (const t0 = Date.now(); Date.now() - t0 < START_CLOSES_MS && win32.isStartOrSearch(win32.foregroundWindow());) await new Promise((r) => setTimeout(r, 15));
+    win32.forgetEsc();
+  } finally { startClosing = false; }
+  if (quitting) return;
+  if (wanted === overviewOpen) {
+    if (wanted) { if (overview.isVisible()) win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle())); return; }
+    // It closed by itself, and Start gave the focus back to it.
+    if (ownHwnds().includes(win32.foregroundWindow())) win32.forceForeground(canGoBack() ? previousFocus : topWindow() || (win32.desktopHost() || {}).hwnd || 0);
+    return;
+  }
+  if (wanted) await showOverview('windows', mainBar); else await hideOverview();
+}
+function onStartMenu() {
+  if (quitting || startClosing || !prefsNow.winKey || !superHooked || !restCreated) return;
+  if ((!taskbarHidden || trayPeek) && win32.cursorOnTaskbar()) return; // its button was clicked
+  const why = win32.startOpenedBy();
+  if (why === 'asked') return;
+  const now = Date.now(), tapped = now - superTapAt < 1500;
+  startTakenAt = now;
+  health.count('startMenuTaken');
+  slog(`Start opened instead of the overview: Win ${why}${tapped ? ', told late' : ''}; behind it: ${win32.windowClass(topWindow())}`);
+  // Told late: that press has toggled the overview already. (Start in front closes an open overview by itself.)
+  swapStartFor(tapped ? overviewOpen : !(overviewOpen || now < overviewClosingUntil)).catch((e) => slog('overview for Start failed:', e.message));
+  // Nothing seen at all: another program's hook may be keeping the keys to itself. Hooked anew, the shell's comes
+  // first again. Not again and again, and never with a game running.
+  if (why !== 'unseen' || now - rehookedAt < REHOOK_MS || fullscreenAnywhere() || win32.coversMonitor(topWindow())) return;
+  rehookedAt = now;
+  superHookTurn = superHookTurn.then(async () => {
+    if (quitting || !superHooked) return;
+    win32.stopSuperHook();
+    await hookKeys();
   }).catch((e) => slog('super key hook failed:', e.message));
 }
 function savePref(patch) {

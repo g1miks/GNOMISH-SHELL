@@ -13,7 +13,7 @@
 // The main thread stops it by posting WM_QUIT to the thread id sent first.
 const { parentPort, workerData } = require('worker_threads');
 const koffi = require('koffi');
-const { makeTap } = require('./supertap');
+const { makeTap, stamp, VK_ESC } = require('./supertap');
 const { makeAltTab, VK } = require('./alttab');
 
 const user32 = koffi.load('user32.dll');
@@ -41,7 +41,7 @@ const KEYEVENTF_KEYUP = 2;
 const LLKHF_ALTDOWN = 0x20;
 const VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_LWIN = 0x5b, VK_RWIN = 0x5c;
 const wants = new Int32Array(workerData.flags);
-const TAP = 0, ALTTAB = 1, OPEN = 2; // as in win32.js
+const TAP = 0, ALTTAB = 1, OPEN = 2, WIN_AT = 3, ESC_AT = 4; // as in win32.js
 const isDown = (vk) => GetAsyncKeyState(vk) < 0;
 const mask = () => { keybd_event(VK_MASK, 0, 0, 0); keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0); };
 
@@ -68,6 +68,8 @@ const cb = koffi.register((nCode, wParam, lParam) => {
     const vk = koffi.decode(lParam, 'uint32'); // KBDLLHOOKSTRUCT.vkCode comes first
     const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
     const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
+    if (vk === VK_LWIN || vk === VK_RWIN) Atomics.store(wants, WIN_AT, stamp(Date.now()));
+    else if (vk === VK_ESC && down) Atomics.store(wants, ESC_AT, stamp(Date.now()));
     if (isTap(vk, down, up, Date.now()) && Atomics.load(wants, TAP)) {
       mask();
       parentPort.postMessage('tap');

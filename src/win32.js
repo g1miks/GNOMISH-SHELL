@@ -316,13 +316,15 @@ function removeAppBar(hwnd) {
 // Win+<anything> combos still go through untouched.
 const WH_KEYBOARD_LL = 13;
 const WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
-const { makeTap } = require('./supertap');
+const { makeTap, stamp, whyStartOpened, VK_LWIN, VK_RWIN, VK_ESC } = require('./supertap');
 const VK_MASK = 0xe8; // unassigned; injected so the shell doesn't treat Win as a lone tap
 const KEYEVENTF_KEYUP = 2;
 let hook = 0;
 let hookCb = null;
-// Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open.
-const hookWants = new Int32Array(new SharedArrayBuffer(12));
+// Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open, when Win and
+// Esc were last seen (see whyStartOpened).
+const hookWants = new Int32Array(new SharedArrayBuffer(20));
+const startOpenedBy = () => whyStartOpened(Date.now(), Atomics.load(hookWants, 3), Atomics.load(hookWants, 4));
 function setHookWants({ tap, altTab }) { Atomics.store(hookWants, 0, tap ? 1 : 0); Atomics.store(hookWants, 1, altTab ? 1 : 0); }
 function altTabClosed() { Atomics.store(hookWants, 2, 0); }
 function installSuperHook(onSuperTap) {
@@ -334,6 +336,8 @@ function installSuperHook(onSuperTap) {
       const vk = k.vkCode;
       const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
       const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
+      if (vk === VK_LWIN || vk === VK_RWIN) hookWants[3] = stamp(Date.now());
+      else if (vk === VK_ESC && down) hookWants[4] = stamp(Date.now());
       if (isTap(vk, down, up, Date.now()) && hookWants[0]) {
         keybd_event(VK_MASK, 0, 0, 0);
         keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
@@ -352,6 +356,14 @@ function removeSuperHook() {
   if (hookCb) koffi.unregister(hookCb);
   hook = 0; hookCb = null;
 }
+
+// Start gives its focus to no other window, but closes on Esc. (Only sent while it, or the search, is in front.)
+function closeStart() {
+  if (!isStartOrSearch(Number(GetForegroundWindow()))) return;
+  keybd_event(VK_ESC, 0, 0, 0);
+  keybd_event(VK_ESC, 0, KEYEVENTF_KEYUP, 0);
+}
+const forgetEsc = () => Atomics.store(hookWants, 4, 0); // that one was not the user's
 
 // The hook normally runs on a thread of its own (keyhook-worker.js); the one above, on the main
 // thread, is only the fallback if that thread cannot start (Alt+Tab is Windows' own then).
@@ -1040,6 +1052,16 @@ function watchWindows(onEvent) {
   }
 }
 
+// Windows' Start menu: a window of its own, always there and cloaked, that is uncloaked when it opens. The window
+// in front is then the search one (as with Win+S, which leaves Start's cloaked).
+const CORE_WINDOW = 'Windows.UI.Core.CoreWindow';
+const isStartMenu = (hwnd) => className(hwnd) === CORE_WINDOW && /\\StartMenuExperienceHost\.exe$/i.test(processPath(hwnd) || '');
+const isStartOrSearch = (hwnd) => className(hwnd) === CORE_WINDOW && /\\(StartMenuExperienceHost|SearchHost)\.exe$/i.test(processPath(hwnd) || '');
+function cursorOnTaskbar() {
+  const p = {}, r = {};
+  return !!GetCursorPos(p) && trayWindows().some((h) => GetWindowRect(h, r) && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom);
+}
+
 // Windows' notification banner ("toast"): a cloaked window of ShellExperienceHost that is uncloaked
 // for each notification, in the bottom-right corner. It is an ordinary top-level window, so the
 // shell can move it (its contents, buttons included, keep working).
@@ -1106,6 +1128,12 @@ module.exports = {
   removeSuperHook,
   startSuperHook,
   setHookWants,
+  startOpenedBy,
+  closeStart,
+  forgetEsc,
+  isStartMenu,
+  isStartOrSearch,
+  cursorOnTaskbar,
   altTabClosed,
   altHeld,
   stopSuperHook,

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { makeTap } = require('../src/supertap');
+const { makeTap, stamp, whyStartOpened } = require('../src/supertap');
 
 const WIN = 0x5b, L = 0x4c, E = 0x45, MASK = 0xe8;
 // Feeds [vk, 'down' | 'up', ms since the last one] to the detector -> how many taps it saw.
@@ -27,6 +27,17 @@ test('after Win+L, whose release goes to the lock screen, the first Win is a tap
 });
 test('the key the hook injects itself does not count', () => {
   assert.equal(taps([[WIN, 'down'], [MASK, 'down'], [MASK, 'up'], [WIN, 'up']]), 1);
+});
+
+test('Start opened: by Ctrl+Esc it stays, by a Win the hook missed it does not', () => {
+  const now = 1798450000000, at = (ms) => stamp(now - ms);
+  assert.equal(whyStartOpened(now, at(60000), at(50)), 'asked');
+  assert.equal(whyStartOpened(now, at(400), at(60000)), 'late');
+  assert.equal(whyStartOpened(now, at(100), at(1000)), 'late'); // Esc, then Win
+  assert.equal(whyStartOpened(now, at(60000), at(60000)), 'unseen');
+  assert.equal(whyStartOpened(now, 0, 0), 'unseen'); // no key yet
+  const wrap = 0x80000000 * 800 + 100; // the 31 bits start over between the press and Start
+  assert.equal(whyStartOpened(wrap, stamp(wrap - 300), stamp(wrap - 90000)), 'late');
 });
 
 test('processes: this one is found, with its file and command line', { skip: process.platform !== 'win32' }, () => {

@@ -27,4 +27,17 @@ function makeTap(ignored) {
   };
 }
 
-module.exports = { makeTap };
+// The hook does not see every press. One that comes while the whole computer stands still (a game loading) is
+// passed on after 0.3 s without waiting for the hook, and with a window of a program run as administrator in
+// front none is shown to it. Windows then opens its Start menu. The hook leaves the time of the last Win and of
+// the last Esc in shared memory (main.js looks at them when Start opens); 31 bits of it are enough.
+const stamp = (now) => now % 0x80000000;
+const ago = (now, at) => (stamp(now) - at + 0x80000000) % 0x80000000;
+const RECENT_MS = 1500;
+// -> 'asked': Ctrl+Esc, meant for Start; 'late': the hook saw Win, but too late; 'unseen': it saw nothing.
+function whyStartOpened(now, winAt, escAt) {
+  if (ago(now, escAt) < RECENT_MS && ago(now, escAt) <= ago(now, winAt)) return 'asked';
+  return ago(now, winAt) < RECENT_MS ? 'late' : 'unseen';
+}
+
+module.exports = { makeTap, stamp, whyStartOpened, VK_LWIN, VK_RWIN, VK_ESC: 0x1b };
