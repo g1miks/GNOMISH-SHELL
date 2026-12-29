@@ -1959,7 +1959,8 @@ function onStartMenu() {
   const now = Date.now(), tapped = now - superTapAt < 1500;
   startTakenAt = now;
   health.count('startMenuTaken');
-  slog(`Start opened instead of the overview: Win ${why}${tapped ? ', told late' : ''}; behind it: ${win32.windowClass(topWindow())}`);
+  const { late, rehooks } = win32.hookState();
+  slog(`Start opened instead of the overview: Win ${why}${tapped ? ', told late' : ''}, came after ${late} ms, hook set anew ${rehooks}x; behind it: ${win32.windowClass(topWindow())}`);
   // Told late: that press has toggled the overview already. (Start in front closes an open overview by itself.)
   swapStartFor(tapped ? overviewOpen : !(overviewOpen || now < overviewClosingUntil)).catch((e) => slog('overview for Start failed:', e.message));
   // Nothing seen at all: another program's hook may be keeping the keys to itself. Hooked anew, the shell's comes

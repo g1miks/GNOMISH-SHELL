@@ -40,4 +40,9 @@ function whyStartOpened(now, winAt, escAt) {
   return ago(now, winAt) < RECENT_MS ? 'late' : 'unseen';
 }
 
-module.exports = { makeTap, stamp, whyStartOpened, VK_LWIN, VK_RWIN, VK_ESC: 0x1b };
+// A key came to the hook late: another program's hook, set later and so asked earlier, took its time over it. Not
+// again and again: when it is the whole computer that stands still, being first does not help.
+const LATE_MS = 150, REHOOK_MS = 5000;
+const isLate = (late, now, hookedAt) => late > LATE_MS && late < 60000 && now - hookedAt > REHOOK_MS;
+
+module.exports = { makeTap, stamp, whyStartOpened, isLate, REPEAT_MS, VK_LWIN, VK_RWIN, VK_ESC: 0x1b };

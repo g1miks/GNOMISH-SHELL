@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { makeTap, stamp, whyStartOpened } = require('../src/supertap');
+const { makeTap, stamp, whyStartOpened, isLate } = require('../src/supertap');
 
 const WIN = 0x5b, L = 0x4c, E = 0x45, MASK = 0xe8;
 // Feeds [vk, 'down' | 'up', ms since the last one] to the detector -> how many taps it saw.
@@ -40,6 +40,15 @@ test('Start opened: by Ctrl+Esc it stays, by a Win the hook missed it does not',
   assert.equal(whyStartOpened(wrap, stamp(wrap - 300), stamp(wrap - 90000)), 'late');
 });
 
+test('a late key has the hook set anew, not again at once', () => {
+  const now = 1798450000000;
+  assert.equal(isLate(31, now, 0), false); // the clock of the keys moves in steps of 16 ms
+  assert.equal(isLate(422, now, 0), true);
+  assert.equal(isLate(422, now, now - 3000), false);
+  assert.equal(isLate(422, now, now - 6000), true);
+  assert.equal(isLate(-20, now, 0), false);
+  assert.equal(isLate(900000, now, 0), false); // a key without a time of its own
+});
 test('keyboard layout: the flag of its country, two letters where there is none', () => {
   const { FLAGS, region, flag } = require('../src/renderer/flags');
   assert.equal(region('ru-RU'), 'RU');

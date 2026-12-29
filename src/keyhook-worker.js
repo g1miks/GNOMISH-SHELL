@@ -11,9 +11,14 @@
 // Shared memory says which of the two are wanted, and whether the switcher is open (the main thread
 // closes it as well, after a click): this thread waits in GetMessageW and hears no messages.
 // The main thread stops it by posting WM_QUIT to the thread id sent first.
+//
+// Windows shows a key to the hooks one after the other, the newest first, and waits 0.3 s for all of them. A
+// program that hooked later and is slow to answer (a game loading) uses that time up: Start was open before this
+// hook heard of the key. So the masking key is sent as soon as Win goes down, not only at its release; it is
+// passed on past the other hooks; and after a late key the hook is set anew, which puts it first again.
 const { parentPort, workerData } = require('worker_threads');
 const koffi = require('koffi');
-const { makeTap, stamp, VK_ESC } = require('./supertap');
+const { makeTap, stamp, isLate, REPEAT_MS, VK_ESC } = require('./supertap');
 const { makeAltTab, VK } = require('./alttab');
 
 const user32 = koffi.load('user32.dll');
@@ -30,6 +35,12 @@ const CallNextHookEx = user32.func('intptr __stdcall CallNextHookEx(intptr hook,
 const GetMessageW = user32.func('int __stdcall GetMessageW(_Out_ KH_MSG *msg, intptr hwnd, uint32 min, uint32 max)');
 const keybd_event = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)');
 const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
+const PostThreadMessageW = user32.func('bool __stdcall PostThreadMessageW(uint32 thread, uint32 msg, uintptr wParam, intptr lParam)');
+const SetTimer = user32.func('uintptr __stdcall SetTimer(intptr hwnd, uintptr id, uint32 ms, intptr fn)');
+const KillTimer = user32.func('bool __stdcall KillTimer(intptr hwnd, uintptr id)');
+const GetTickCount = kernel32.func('uint32 __stdcall GetTickCount()');
+const GetCurrentThread = kernel32.func('intptr __stdcall GetCurrentThread()');
+const SetThreadPriority = kernel32.func('bool __stdcall SetThreadPriority(intptr thread, int priority)');
 const GetCurrentThreadId = kernel32.func('uint32 __stdcall GetCurrentThreadId()');
 const GetModuleHandleW = kernel32.func('intptr __stdcall GetModuleHandleW(str16 name)');
 
@@ -41,12 +52,19 @@ const KEYEVENTF_KEYUP = 2;
 const LLKHF_ALTDOWN = 0x20;
 const VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_LWIN = 0x5b, VK_RWIN = 0x5c;
 const wants = new Int32Array(workerData.flags);
-const TAP = 0, ALTTAB = 1, OPEN = 2, WIN_AT = 3, ESC_AT = 4; // as in win32.js
+const TAP = 0, ALTTAB = 1, OPEN = 2, WIN_AT = 3, ESC_AT = 4, WIN_LATE = 5, REHOOKS = 6; // as in win32.js
 const isDown = (vk) => GetAsyncKeyState(vk) < 0;
 const mask = () => { keybd_event(VK_MASK, 0, 0, 0); keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0); };
 
+const thread = GetCurrentThreadId();
+const WM_APP_DOWN = 0x8001, WM_APP_REHOOK = 0x8002, WM_TIMER = 0x113;
+const LLKHF_INJECTED = 0x10;
+
 const isTap = makeTap(VK_MASK);
 const altTab = makeAltTab();
+let hookedAt = 0; // set anew after a late key
+let winDownAt = 0;
+const isRepeat = (now) => { const was = winDownAt; winDownAt = now; return was > 0 && now - was < REPEAT_MS; };
 // true: the key goes no further
 function switching(vk, down, up, lParam) {
   const open = Atomics.load(wants, OPEN) === 1;
@@ -68,7 +86,16 @@ const cb = koffi.register((nCode, wParam, lParam) => {
     const vk = koffi.decode(lParam, 'uint32'); // KBDLLHOOKSTRUCT.vkCode comes first
     const down = wParam === WM_KEYDOWN || wParam === WM_SYSKEYDOWN;
     const up = wParam === WM_KEYUP || wParam === WM_SYSKEYUP;
-    if (vk === VK_LWIN || vk === VK_RWIN) Atomics.store(wants, WIN_AT, stamp(Date.now()));
+    // Nobody waits for the masking key: past the other hooks it reaches Windows at once.
+    if (vk === VK_MASK && koffi.decode(lParam, 8, 'uint32') & LLKHF_INJECTED) return 0;
+    const late = (GetTickCount() - koffi.decode(lParam, 12, 'uint32')) | 0; // KBDLLHOOKSTRUCT.time
+    if (isLate(late, Date.now(), hookedAt)) { hookedAt = Date.now(); PostThreadMessageW(thread, WM_APP_REHOOK, 0, 0); }
+    if (vk === VK_LWIN || vk === VK_RWIN) {
+      Atomics.store(wants, WIN_AT, stamp(Date.now()));
+      Atomics.store(wants, WIN_LATE, late);
+      if (up) winDownAt = 0;
+      if (down && !isRepeat(Date.now()) && Atomics.load(wants, TAP)) PostThreadMessageW(thread, WM_APP_DOWN, 0, 0);
+    }
     else if (vk === VK_ESC && down) Atomics.store(wants, ESC_AT, stamp(Date.now()));
     if (isTap(vk, down, up, Date.now()) && Atomics.load(wants, TAP)) {
       mask();
@@ -79,12 +106,44 @@ const cb = koffi.register((nCode, wParam, lParam) => {
   return CallNextHookEx(0, nCode, wParam, lParam);
 }, koffi.pointer(HookProc));
 
-const hook = SetWindowsHookExW(WH_KEYBOARD_LL, cb, GetModuleHandleW(null), 0);
-parentPort.postMessage({ ready: !!hook, threadId: GetCurrentThreadId() });
+SetThreadPriority(GetCurrentThread(), 15); // time critical: a key waits for this thread, whatever a game is doing
+let hook = SetWindowsHookExW(WH_KEYBOARD_LL, cb, GetModuleHandleW(null), 0);
+parentPort.postMessage({ ready: !!hook, threadId: thread });
+// The old hook stays a second longer: a key still held up by the other program is told to that one only. (A key
+// told to both does nothing the second time.)
+let old = 0, oldTimer = 0;
+function rehook() {
+  const next = SetWindowsHookExW(WH_KEYBOARD_LL, cb, GetModuleHandleW(null), 0);
+  if (!next) return;
+  dropOld();
+  old = hook;
+  hook = next;
+  oldTimer = Number(SetTimer(0, 0, 1000, 0));
+  Atomics.add(wants, REHOOKS, 1);
+}
+function dropOld() {
+  if (old) UnhookWindowsHookEx(old);
+  if (oldTimer) KillTimer(0, oldTimer);
+  old = oldTimer = 0;
+}
+// The masking key counts only once Windows itself has Win as held down, a moment after the hook was told.
+let timer = 0, tries = 0;
+function maskHeldWin() {
+  if (isDown(VK_LWIN) || isDown(VK_RWIN)) mask();
+  else if (++tries < 40) return;
+  KillTimer(0, timer);
+  timer = 0;
+}
 if (hook) {
   // The hook is called from inside GetMessageW; WM_QUIT (from the main thread) ends the loop.
   const msg = {};
-  while (GetMessageW(msg, 0, 0, 0) > 0) { /* nothing else comes to this thread */ }
+  while (GetMessageW(msg, 0, 0, 0) > 0) {
+    if (msg.message === WM_APP_REHOOK) rehook();
+    else if (msg.message === WM_APP_DOWN) { tries = 0; if (!timer) timer = Number(SetTimer(0, 0, 10, 0)); maskHeldWin(); }
+    else if (msg.message === WM_TIMER && oldTimer && Number(msg.wParam) === oldTimer) dropOld();
+    else if (msg.message === WM_TIMER && timer) maskHeldWin();
+  }
+  dropOld();
   UnhookWindowsHookEx(hook);
 }
 koffi.unregister(cb);

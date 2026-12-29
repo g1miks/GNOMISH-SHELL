@@ -343,8 +343,9 @@ const KEYEVENTF_KEYUP = 2;
 let hook = 0;
 let hookCb = null;
 // Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open, when Win and
-// Esc were last seen (see whyStartOpened).
-const hookWants = new Int32Array(new SharedArrayBuffer(20));
+// Esc were last seen (see whyStartOpened), how late Win came (ms), how often the hook was set anew for that.
+const hookWants = new Int32Array(new SharedArrayBuffer(28));
+const hookState = () => ({ late: Atomics.load(hookWants, 5), rehooks: Atomics.load(hookWants, 6) });
 const startOpenedBy = () => whyStartOpened(Date.now(), Atomics.load(hookWants, 3), Atomics.load(hookWants, 4));
 function setHookWants({ tap, altTab }) { Atomics.store(hookWants, 0, tap ? 1 : 0); Atomics.store(hookWants, 1, altTab ? 1 : 0); }
 function altTabClosed() { Atomics.store(hookWants, 2, 0); }
@@ -1159,6 +1160,7 @@ module.exports = {
   startSuperHook,
   setHookWants,
   startOpenedBy,
+  hookState,
   closeStart,
   forgetEsc,
   isStartMenu,
