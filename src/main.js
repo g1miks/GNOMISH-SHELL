@@ -1920,7 +1920,7 @@ function syncSuperHook() {
   }).catch((e) => slog('super key hook failed:', e.message));
 }
 async function hookKeys() {
-  const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); });
+  const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); }, onWinCombo);
   slog('super key hook: ' + where);
   if (!where) console.warn('Super key hook unavailable; use Alt+F1');
 }
@@ -1929,6 +1929,29 @@ function onSuperTap() {
   if (Date.now() - startTakenAt < 1000) return; // the same press, told late: see onStartMenu
   superTapAt = Date.now();
   toggleOverview();
+}
+// Win+<key> while Win is kept from Windows (an anti-cheat: see makeKeeper in supertap.js). The usual ones; for the
+// others Win is held a little longer first.
+const VK_NAMES = { 0x44: 'D', 0x45: 'E', 0x49: 'I', 0x4c: 'L', 0x52: 'R', 0x53: 'S', 0x20: 'Space', 0x09: 'Tab', 0x21: 'PageUp', 0x22: 'PageDown', 0x25: 'Left', 0x27: 'Right' };
+function onWinCombo({ vk, ctrl, shift, alt }) {
+  if (quitting || !restCreated) return;
+  const keys = (ctrl ? 'Ctrl+' : '') + (alt ? 'Alt+' : '') + (shift ? 'Shift+' : '') + (VK_NAMES[vk] || '');
+  const open = (what) => win32.shellExecute(what, '', true);
+  switch (keys) {
+    case 'D': win32.showDesktop(); break;
+    case 'E': open('explorer.exe'); break;
+    case 'I': open('ms-settings:'); break;
+    case 'L': win32.lockWorkStation(); break;
+    case 'R': win32.showRun(); break;
+    case 'Shift+S': open('ms-screenclip:'); break;
+    case 'Space': layout.next(); break;
+    case 'Tab': toggleOverview(); break;
+    case 'PageUp': case 'PageDown': case 'Shift+PageUp': case 'Shift+PageDown':
+      if (prefsNow.workspaces) stepDesk(vk === 0x21 ? -1 : 1, shift);
+      break;
+    case 'Ctrl+Left': case 'Ctrl+Right': if (prefsNow.workspaces) stepDesk(vk === 0x25 ? -1 : 1, false); break;
+    default: dlog('Win combo not done here', vk);
+  }
 }
 // Start opened although Win is the overview's: the hook did not get that press in time, or at all (see
 // whyStartOpened in supertap.js). Start is closed, and what Win stands for is done all the same.
@@ -1959,8 +1982,8 @@ function onStartMenu() {
   const now = Date.now(), tapped = now - superTapAt < 1500;
   startTakenAt = now;
   health.count('startMenuTaken');
-  const { late, rehooks } = win32.hookState();
-  slog(`Start opened instead of the overview: Win ${why}${tapped ? ', told late' : ''}, came after ${late} ms, hook set anew ${rehooks}x; behind it: ${win32.windowClass(topWindow())}`);
+  const { late, rehooks, kept } = win32.hookState();
+  slog(`Start opened instead of the overview: Win ${why}${tapped ? ', told late' : ''}, came after ${late} ms, hook set anew ${rehooks}x${kept ? ', kept from Windows' : ''}; behind it: ${win32.windowClass(topWindow())}`);
   // Told late: that press has toggled the overview already. (Start in front closes an open overview by itself.)
   swapStartFor(tapped ? overviewOpen : !(overviewOpen || now < overviewClosingUntil)).catch((e) => slog('overview for Start failed:', e.message));
   // Nothing seen at all: another program's hook may be keeping the keys to itself. Hooked anew, the shell's comes

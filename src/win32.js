@@ -343,9 +343,10 @@ const KEYEVENTF_KEYUP = 2;
 let hook = 0;
 let hookCb = null;
 // Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open, when Win and
-// Esc were last seen (see whyStartOpened), how late Win came (ms), how often the hook was set anew for that.
-const hookWants = new Int32Array(new SharedArrayBuffer(28));
-const hookState = () => ({ late: Atomics.load(hookWants, 5), rehooks: Atomics.load(hookWants, 6) });
+// Esc were last seen (see whyStartOpened), how late Win came (ms), how often the hook was set anew for that,
+// Win was kept from Windows.
+const hookWants = new Int32Array(new SharedArrayBuffer(32));
+const hookState = () => ({ late: Atomics.load(hookWants, 5), rehooks: Atomics.load(hookWants, 6), kept: Atomics.load(hookWants, 7) === 1 });
 const startOpenedBy = () => whyStartOpened(Date.now(), Atomics.load(hookWants, 3), Atomics.load(hookWants, 4));
 function setHookWants({ tap, altTab }) { Atomics.store(hookWants, 0, tap ? 1 : 0); Atomics.store(hookWants, 1, altTab ? 1 : 0); }
 function altTabClosed() { Atomics.store(hookWants, 2, 0); }
@@ -385,6 +386,11 @@ function closeStart() {
   keybd_event(VK_ESC, 0, 0, 0);
   keybd_event(VK_ESC, 0, KEYEVENTF_KEYUP, 0);
 }
+// What the taskbar does for Win+D and Win+R, asked of it directly.
+const WM_COMMAND_TRAY = 0x111, TRAY_DESKTOP = 407, TRAY_RUN = 401;
+const askTaskbar = (what) => PostMessageW(FindWindowExW(0, 0, 'Shell_TrayWnd', null), WM_COMMAND_TRAY, what, 0);
+const showDesktop = () => askTaskbar(TRAY_DESKTOP);
+const showRun = () => askTaskbar(TRAY_RUN);
 const forgetEsc = () => Atomics.store(hookWants, 4, 0); // that one was not the user's
 
 // The hook normally runs on a thread of its own (keyhook-worker.js); the one above, on the main
@@ -395,7 +401,7 @@ const WM_QUIT = 0x12;
 let hookWorker = null;
 let hookThreadId = 0;
 // -> Promise<'thread' | 'main' | null>: where the hook ended up.
-function startSuperHook(onSuperTap, onAltTab) {
+function startSuperHook(onSuperTap, onAltTab, onCombo) {
   return new Promise((resolve) => {
     let settled = false;
     const fallback = (why) => {
@@ -406,11 +412,12 @@ function startSuperHook(onSuperTap, onAltTab) {
       resolve(installSuperHook(onSuperTap) ? 'main' : null);
     };
     try {
-      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'), { workerData: { flags: hookWants.buffer } });
+      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'), { workerData: { flags: hookWants.buffer, noInput: !!process.env.GNOMISH_DEBUG && !!process.env.GNOMISH_NO_INPUT } });
     } catch (e) { fallback(e.message); return; }
     const worker = hookWorker;
     worker.on('message', (m) => {
       if (m === 'tap') { if (worker === hookWorker) onSuperTap(); return; }
+      if (m && m.combo) { if (worker === hookWorker) onCombo(m.combo); return; }
       if (m && m.alttab) { if (worker === hookWorker) onAltTab(m.alttab); return; }
       if (m && typeof m === 'object' && 'ready' in m) {
         // Answered after the main thread already took over (a start so busy that the answer came
@@ -1161,6 +1168,8 @@ module.exports = {
   setHookWants,
   startOpenedBy,
   hookState,
+  showDesktop,
+  showRun,
   closeStart,
   forgetEsc,
   isStartMenu,

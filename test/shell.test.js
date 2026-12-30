@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { makeTap, stamp, whyStartOpened, isLate } = require('../src/supertap');
+const { makeTap, stamp, whyStartOpened, isLate, makeKeeper } = require('../src/supertap');
 
 const WIN = 0x5b, L = 0x4c, E = 0x45, MASK = 0xe8;
 // Feeds [vk, 'down' | 'up', ms since the last one] to the detector -> how many taps it saw.
@@ -49,6 +49,33 @@ test('a late key has the hook set anew, not again at once', () => {
   assert.equal(isLate(-20, now, 0), false);
   assert.equal(isLate(900000, now, 0), false); // a key without a time of its own
 });
+// What becomes of each key: 'x' swallowed, '-' as ever, 'w' let through to Windows; T a tap, a number a combo.
+function kept(events, blocked = true) {
+  let now = 1000, asked = 0, out = '';
+  const keep = makeKeeper(() => { asked++; return blocked; });
+  for (const [vk, what, after = 20] of events) {
+    now += after;
+    const r = keep(vk, what === 'down', what === 'up', now);
+    out += !r ? '-' : r.through ? 'w' : 'x' + (r.tap ? 'T' : '') + (r.combo ? r.combo : '');
+  }
+  return out + ' ' + asked;
+}
+test('no keys taken from programs: Win is kept from Windows, and a tap is still told', () => {
+  assert.equal(kept([[WIN, 'down'], [WIN, 'up']], false), '-- 1');
+  assert.equal(kept([[WIN, 'down'], [WIN, 'down', 500], [WIN, 'down', 30], [WIN, 'up']], false), '---- 1');
+  assert.equal(kept([[WIN, 'down'], [WIN, 'up', 90], [WIN, 'down', 90], [WIN, 'up', 90]]), 'xxTxxT 2');
+});
+test('no keys taken from programs: Win+E is told once and does not reach the program in front', () => {
+  assert.equal(kept([[WIN, 'down'], [E, 'down'], [E, 'down', 500], [E, 'up'], [WIN, 'up'], [E, 'down'], [E, 'up']]), 'xx69xxx-- 1');
+  assert.equal(kept([[WIN, 'down'], [0xa0, 'down'], [E, 'down'], [E, 'up'], [0xa0, 'up'], [WIN, 'up']]), 'x-x69x-x 1');
+});
+test('no keys taken from programs: Win held for long is let through, with all its combos', () => {
+  assert.equal(kept([[WIN, 'down'], [WIN, 'down', 500], [WIN, 'down', 110], [E, 'down'], [E, 'up'], [WIN, 'up']]), 'xxw--w 1');
+});
+test('no keys taken from programs: after Win+L the password is typed as ever', () => {
+  assert.equal(kept([[WIN, 'down'], [L, 'down'], [E, 'down', 5000], [E, 'up'], [WIN, 'down'], [WIN, 'up']]), 'xx76--xxT 2');
+});
+
 test('keyboard layout: the flag of its country, two letters where there is none', () => {
   const { FLAGS, region, flag } = require('../src/renderer/flags');
   assert.equal(region('ru-RU'), 'RU');

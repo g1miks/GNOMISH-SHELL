@@ -7,7 +7,7 @@
 // Here the thread does nothing but wait for messages, so a key is passed on at once, always.
 //
 // A tap of the Windows key alone is reported to the main thread ('tap'); Win+<key> combos go
-// through untouched. Alt+Tab is kept from Windows and told step by step ({ alttab }, see alttab.js).
+// through untouched, or are told ({ combo }) where Win must be kept from Windows (makeKeeper in supertap.js). Alt+Tab is kept from Windows and told step by step ({ alttab }, see alttab.js).
 // Shared memory says which of the two are wanted, and whether the switcher is open (the main thread
 // closes it as well, after a click): this thread waits in GetMessageW and hears no messages.
 // The main thread stops it by posting WM_QUIT to the thread id sent first.
@@ -18,7 +18,7 @@
 // passed on past the other hooks; and after a late key the hook is set anew, which puts it first again.
 const { parentPort, workerData } = require('worker_threads');
 const koffi = require('koffi');
-const { makeTap, stamp, isLate, REPEAT_MS, VK_ESC } = require('./supertap');
+const { makeTap, makeKeeper, stamp, isLate, REPEAT_MS, VK_ESC } = require('./supertap');
 const { makeAltTab, VK } = require('./alttab');
 
 const user32 = koffi.load('user32.dll');
@@ -33,7 +33,10 @@ const SetWindowsHookExW = user32.func('intptr __stdcall SetWindowsHookExW(int id
 const UnhookWindowsHookEx = user32.func('bool __stdcall UnhookWindowsHookEx(intptr hook)');
 const CallNextHookEx = user32.func('intptr __stdcall CallNextHookEx(intptr hook, int nCode, uintptr wParam, void *lParam)');
 const GetMessageW = user32.func('int __stdcall GetMessageW(_Out_ KH_MSG *msg, intptr hwnd, uint32 min, uint32 max)');
-const keybd_event = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)');
+const INPUT = koffi.struct('KH_INPUT', { // INPUT with KEYBDINPUT, 40 bytes
+  type: 'uint32', pad: 'uint32', vk: 'uint16', scan: 'uint16', flags: 'uint32', time: 'uint32', pad2: 'uint32', extra: 'uintptr', tail: 'uint64',
+});
+const SendInput = user32.func('uint32 __stdcall SendInput(uint32 n, KH_INPUT *inputs, int size)');
 const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
 const PostThreadMessageW = user32.func('bool __stdcall PostThreadMessageW(uint32 thread, uint32 msg, uintptr wParam, intptr lParam)');
 const SetTimer = user32.func('uintptr __stdcall SetTimer(intptr hwnd, uintptr id, uint32 ms, intptr fn)');
@@ -50,17 +53,24 @@ const VK_MASK = 0xe8; // unassigned; injected so Windows does not treat Win as a
 const KEYEVENTF_KEYUP = 2;
 
 const LLKHF_ALTDOWN = 0x20;
-const VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_LWIN = 0x5b, VK_RWIN = 0x5c;
+const VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5b, VK_RWIN = 0x5c;
 const wants = new Int32Array(workerData.flags);
-const TAP = 0, ALTTAB = 1, OPEN = 2, WIN_AT = 3, ESC_AT = 4, WIN_LATE = 5, REHOOKS = 6; // as in win32.js
+const TAP = 0, ALTTAB = 1, OPEN = 2, WIN_AT = 3, ESC_AT = 4, WIN_LATE = 5, REHOOKS = 6, KEPT = 7; // as in win32.js
 const isDown = (vk) => GetAsyncKeyState(vk) < 0;
-const mask = () => { keybd_event(VK_MASK, 0, 0, 0); keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0); };
+const maskKey = [0, KEYEVENTF_KEYUP].map((flags) => ({ type: 1, pad: 0, vk: VK_MASK, scan: 0, flags, time: 0, pad2: 0, extra: 0, tail: 0 }));
+// false: Windows takes no keys from programs now (see makeKeeper)
+const mask = () => !workerData.noInput && SendInput(2, maskKey, koffi.sizeof(INPUT)) > 0;
 
 const thread = GetCurrentThreadId();
 const WM_APP_DOWN = 0x8001, WM_APP_REHOOK = 0x8002, WM_TIMER = 0x113;
 const LLKHF_INJECTED = 0x10;
 
 const isTap = makeTap(VK_MASK);
+const keep = makeKeeper(() => {
+  const no = Atomics.load(wants, TAP) === 1 && !mask();
+  Atomics.store(wants, KEPT, no ? 1 : 0);
+  return no;
+});
 const altTab = makeAltTab();
 let hookedAt = 0; // set anew after a late key
 let winDownAt = 0;
@@ -90,6 +100,16 @@ const cb = koffi.register((nCode, wParam, lParam) => {
     if (vk === VK_MASK && koffi.decode(lParam, 8, 'uint32') & LLKHF_INJECTED) return 0;
     const late = (GetTickCount() - koffi.decode(lParam, 12, 'uint32')) | 0; // KBDLLHOOKSTRUCT.time
     if (isLate(late, Date.now(), hookedAt)) { hookedAt = Date.now(); PostThreadMessageW(thread, WM_APP_REHOOK, 0, 0); }
+    const kept = keep(vk, down, up, Date.now());
+    if (kept && kept.swallow) {
+      if (kept.tap) parentPort.postMessage('tap');
+      if (kept.combo) parentPort.postMessage({ combo: { vk: kept.combo, ctrl: isDown(VK_CONTROL), shift: isDown(VK_SHIFT), alt: isDown(VK_MENU) } });
+      return 1;
+    }
+    if (kept) { // held for long: Windows' own, and so is Start if nothing else is pressed
+      if (up) Atomics.store(wants, ESC_AT, stamp(Date.now()));
+      return CallNextHookEx(0, nCode, wParam, lParam);
+    }
     if (vk === VK_LWIN || vk === VK_RWIN) {
       Atomics.store(wants, WIN_AT, stamp(Date.now()));
       Atomics.store(wants, WIN_LATE, late);

@@ -45,4 +45,39 @@ function whyStartOpened(now, winAt, escAt) {
 const LATE_MS = 150, REHOOK_MS = 5000;
 const isLate = (late, now, hookedAt) => late > LATE_MS && late < 60000 && now - hookedAt > REHOOK_MS;
 
-module.exports = { makeTap, stamp, whyStartOpened, isLate, REPEAT_MS, VK_LWIN, VK_RWIN, VK_ESC: 0x1b };
+// While an anti-cheat guards a game (FACEIT with CS2) Windows takes no keys from programs, so the masking key that
+// keeps Start shut goes nowhere. Then Win is not passed on at all: Windows does not hear of it, and Start stays
+// shut by itself. The combos are not Windows' either then: the hook tells them, and the shell does the usual ones
+// (onWinCombo in main.js). Win held on for HOLD_MS is let through, and every combo is Windows' own again.
+//
+// blocked: asked once for each press. -> fn(vk, down, up, now): null (as ever), or { swallow }, with tap: true at
+// the end of a tap, combo: the key pressed with Win; or { through: true } for a Win let through after all.
+const HOLD_MS = 600;
+const isModifier = (vk) => (vk >= 0x10 && vk <= 0x12) || vk === 0x14 || (vk >= 0xa0 && vk <= 0xa5);
+function makeKeeper(blocked) {
+  let win = '', combo = false, since = 0, seenAt = 0; // win: '' up, 'as ever', 'kept', 'through'
+  const keys = new Set(); // pressed with Win and swallowed: so is their release
+  return (vk, down, up, now) => {
+    if (vk === VK_LWIN || vk === VK_RWIN) {
+      if (down) {
+        if (!win || now - seenAt > REPEAT_MS) { win = blocked() ? 'kept' : 'as ever'; combo = false; since = now; }
+        seenAt = now;
+        if (win === 'kept' && !combo && now - since >= HOLD_MS) win = 'through';
+      }
+      const was = win;
+      if (up) win = '';
+      return was === 'kept' ? { swallow: true, tap: up && !combo } : was === 'through' ? { through: true } : null;
+    }
+    if (up) return keys.delete(vk) ? { swallow: true } : null;
+    // After a while without a sign of Win its release went unseen (the lock screen): the key is a plain one.
+    if (!down || win !== 'kept' || now - seenAt > REPEAT_MS) return null;
+    combo = true;
+    if (isModifier(vk)) return null;
+    seenAt = now;
+    const repeated = keys.has(vk);
+    keys.add(vk);
+    return repeated ? { swallow: true } : { swallow: true, combo: vk };
+  };
+}
+
+module.exports = { makeKeeper, HOLD_MS, makeTap, stamp, whyStartOpened, isLate, REPEAT_MS, VK_LWIN, VK_RWIN, VK_ESC: 0x1b };
