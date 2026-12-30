@@ -1468,6 +1468,8 @@ function unparkVideo() {
   wpVideo.load();
   wpVideo.play().catch(() => {});
 }
+// Counted from the key press; the flight lands some 450 ms after it. (At 380 ms the decoder woke up in its last frames.)
+const WALLPAPER_AFTER_MS = 950;
 function wallpaperPlay() {
   clearTimeout(wpPauseTimer);
   clearTimeout(wpParkTimer);
@@ -1477,11 +1479,14 @@ function wallpaperPlay() {
   // card shows the picture it kept from last time. A let-go video is loaded again at the same moment,
   // and a paused one plays on only then too: its decoder waking up and the first frames drawn into
   // the screen-sized canvas held the flight for 100 ms and more while a game had the GPU busy.
-  if (wpLive) wpPauseTimer = setTimeout(() => { if (state.open) startLive(); }, 380);
-  else if (wpParked) wpPauseTimer = setTimeout(() => { if (state.open && wpParked) unparkVideo(); }, 380);
-  else if (wpVideo.getAttribute('src')) wpPauseTimer = setTimeout(() => { if (state.open) wpVideo.play().catch(() => {}); }, 380);
+  if (wpLive) wpPauseTimer = setTimeout(() => { if (state.open) startLive(); }, WALLPAPER_AFTER_MS);
+  else if (wpParked) wpPauseTimer = setTimeout(() => { if (state.open && wpParked) unparkVideo(); }, WALLPAPER_AFTER_MS);
+  else if (wpVideo.getAttribute('src')) wpPauseTimer = setTimeout(() => { if (state.open) wpVideo.play().catch(() => {}); }, WALLPAPER_AFTER_MS);
 }
+let asleepSince = -Infinity;
+let cold = true; // nothing was drawn for a while
 function wake() {
+  if (document.documentElement.classList.contains('asleep')) cold = performance.now() - asleepSince > 15000;
   clearTimeout(wpPauseTimer);
   clearTimeout(wpParkTimer);
   document.documentElement.classList.remove('asleep');
@@ -1493,6 +1498,7 @@ function sleepSoon() { // after the closing animation
     if (wpLive) stopLive();
     else { wpVideo.pause(); clearTimeout(wpParkTimer); wpParkTimer = setTimeout(parkVideo, PARK_AFTER_MS); }
     dropShot(true);
+    asleepSince = performance.now();
     document.documentElement.classList.add('asleep');
   }, 700);
 }
@@ -1632,6 +1638,9 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
   // they held the flight still for a few frames and then it jumped.
   const imgs = [...document.querySelectorAll('#windows img.thumb')];
   await upTo(Promise.all(imgs.map((i) => i.decode().catch(() => {}))), 120);
+  // After a pause the graphics card has to prepare everything anew, and that went on into the flight. The frame after
+  // next is not begun before this one is drawn, so then the overview is ready indeed. (Otherwise it is by now.)
+  if (cold) await upTo(new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), 40);
   if (!state.open || pendingStart !== startOpening) return;
   // The main process shows the window once this frame is laid out, then sends 'overview:shown'.
   api.ready(token);
@@ -1639,7 +1648,8 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
 
 // Once the previews have landed, they are redrawn crisp at their resting size (see overview.css).
 let settleTimer = null;
-function unsettle() { clearTimeout(settleTimer); body.classList.remove('settled'); }
+let liveStart = null;
+function unsettle() { clearTimeout(settleTimer); clearTimeout(liveStart); body.classList.remove('settled'); }
 function settleSoon() {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
@@ -1648,7 +1658,8 @@ function settleSoon() {
     applyFlightThumbs();
     dropShot();
     paintDesks(); // the wallpaper may have moved on, or only now have its first frame
-    startMoving();
+    // One thing at a time: previews drawn anew, moving previews, the wallpaper's video (see WALLPAPER_AFTER_MS).
+    liveStart = setTimeout(startMoving, 200);
   }, 420);
 }
 

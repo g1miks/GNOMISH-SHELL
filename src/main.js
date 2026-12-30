@@ -689,7 +689,7 @@ function createOverview() {
   overview.setAlwaysOnTop(true, 'pop-up-menu');
   win32.disableDwmTransitions(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overviewLoaded = false;
-  overview.webContents.on('did-finish-load', () => { overviewLoaded = true; joinCaptureToOverview(); });
+  overview.webContents.on('did-finish-load', () => { overviewLoaded = true; joinCaptureToOverview(); warmOverview(); });
   overview.loadFile(R('overview.html'));
 
   reviveOnCrash('overview', overview, () => hideOverview());
@@ -705,6 +705,26 @@ function createOverview() {
       if (Date.now() < deskSwitchUntil) keepOverviewInFront(); else hideOverview({ restore: false });
     }, 120);
   });
+}
+
+// A page that has never been on the screen draws nothing ahead: the whole first opening after a start was drawn in its
+// flight. So it is on the screen once, for a moment, with nothing to be seen of it.
+let warming = null;
+function warmOverview() {
+  if (overviewOpen || overview.isVisible()) return;
+  overview.setOpacity(0);
+  overview.setIgnoreMouseEvents(true);
+  overview.showInactive();
+  warming = setTimeout(endWarming, 500);
+}
+function endWarming() {
+  if (!warming) return;
+  clearTimeout(warming);
+  warming = null;
+  if (!alive(overview)) return;
+  overview.hide();
+  overview.setIgnoreMouseEvents(false);
+  overview.setOpacity(1);
 }
 
 // Windows for the overview, with their on-screen rect in overview-window DIPs (so the
@@ -1057,6 +1077,7 @@ let overviewLight = false; // opened over a game
 async function showOverview(mode = 'windows', bar = mainBar) {
   if (!overview) return;
   if (overviewOpen) { overview.webContents.send('overview:mode', mode); return; }
+  endWarming();
   const gen = ++overviewGen;
   const T0 = Date.now();
   watchLag('open');

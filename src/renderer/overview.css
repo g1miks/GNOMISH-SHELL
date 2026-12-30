@@ -57,9 +57,17 @@ body.settled #workspace, body.settled .win { will-change: auto; }
 #wallpaper {
   position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
   background: #3a3a3a center / cover no-repeat;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-  transition: box-shadow var(--open-ms) var(--ease), opacity 110ms linear;
+  transition: opacity 110ms linear;
 }
+/* The shadows of the card and of the previews come up once they have landed, as layers of their own that only fade: a
+   shadow that grows is drawn anew in every frame, and the wallpaper or the window with it. */
+#workspace::before, .win::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); opacity: 0; will-change: opacity;
+}
+.win::before { border-radius: 10px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
+body.settled :is(#workspace, .win)::before { opacity: 1; transition: opacity 200ms var(--ease); }
+body .win:is(.closing-win, .dragging)::before { opacity: 0; }
 /* At full size the card is the desktop itself: the window is transparent and the real desktop shows
    through. The card's own wallpaper fades in as it starts to shrink, so it never replaces the real one in a single frame (see createOverview in main.js). */
 body.pre-open #wallpaper { opacity: 0; }
@@ -130,7 +138,6 @@ body.closing #strip { transition-duration: 160ms; }
   position: absolute; inset: 0; border-radius: 10px; overflow: hidden;
   isolation: isolate; /* the picture's z-index stays inside: the app icon and the close button lie over it */
   background: rgba(30, 30, 30, 0.9);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
   transition: box-shadow 160ms var(--ease), transform 200ms var(--ease-out), opacity 200ms var(--ease);
 }
 .win .frame img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
@@ -328,7 +335,7 @@ body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
 
 /* ------------------------------------------------------------ modes */
 body.mode-apps #app-grid { opacity: 1; transform: none; pointer-events: auto; }
-body.mode-apps #wallpaper { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+body.mode-apps #workspace::before { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
 body.mode-search #workspace { opacity: 0; pointer-events: none; }
 body.mode-search #results { opacity: 1; transform: none; pointer-events: auto; }
 
@@ -341,12 +348,24 @@ body.pre-open .win.minimized, body.closing .win.minimized,
 body.pre-open .win.nopic, body.closing .win.nopic { opacity: 0; }
 body.pre-open .win :is(.appicon, .title, .close), body.closing .win :is(.appicon, .title, .close) { opacity: 0; }
 body.pre-open #app-grid, body.closing #app-grid { opacity: 0; }
+/* What fades in is not quite gone before the flight. Of what has opacity 0 Chromium draws nothing until it shows: after
+   a pause all of it was drawn in the first frames of the flight, which held it still for 50 ms and more. Like this it
+   is drawn while the overview is still being prepared, out of sight. */
+body.pre-open :is(#bg, #search-wrap, #dash, #strip, #wallpaper, .win.minimized, .win.nopic),
+body.pre-open .win .appicon { opacity: 0.004; }
+/* And each keeps a layer of its own from then until the landing. Given one only for the time it fades, it was drawn anew
+   at the start of that and once more at the end, in mid-flight. */
+body:not(.settled) :is(#bg, #search-wrap, #dash, #strip, #wallpaper, .win .appicon) { will-change: opacity, transform; }
+/* A preview that flies through under the pointer does not light up. */
+body:not(.settled, .closing) .win .frame { transform: none; transition: none; }
+body:not(.settled) .win :is(.title, .close) { opacity: 0; }
+/* The field takes the focus as the flight starts: its frame glowing up was a repaint of the whole row in every frame. */
+body:not(.settled) :is(#search, #search-icon) { transition: none; }
 body.closing .win { transition-duration: var(--close-ms); }
-/* No shadows in flight, for the same reason (each is drawn at the size of a whole window); they come up at rest. */
-body:not(.settled) #wallpaper, body:not(.settled) .win:not(:hover, .selected) .frame { box-shadow: none; }
+/* No shadows in flight, for the same reason. */
+body:not(.settled) .win .frame { box-shadow: none; }
 body:not(.settled) .win .appicon { filter: none; }
-body:not(.settled) #wallpaper { transition: opacity 110ms linear; }
-body:not(.settled) .win .frame { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease); }
+body.closing .win .frame { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease); }
 body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
 body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid { transition-duration: 160ms; }
 
