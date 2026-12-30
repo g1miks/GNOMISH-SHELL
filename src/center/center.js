@@ -229,7 +229,10 @@ function preview({ barOnly = false, island = false, menu = true, links = false }
     h('div', { class: 'pv-icons', ...go('panel:icons', 'goIcons') },
       ...[['showMic', I.mic], ['showMouse', I.mouse], ['showHeadset', I.headphones], ['showLayout', I.keyboard], ['showNetwork', I.wifi], ['showVolume', I.volume], [null, I.power]].map(([key, icon]) => {
         const i = h('span', { html: icon });
-        return key ? bind(i, () => i.classList.toggle('off', !P[key])) : i;
+        return key ? bind(i, () => {
+          i.classList.toggle('off', !P[key]);
+          if (key === 'showLayout' && i.dataset.look !== P.layoutLook + LANG) { i.innerHTML = FLAG.mark(LANG, P.layoutLook); i.dataset.look = P.layoutLook + LANG; }
+        }) : i;
       })));
   const el = h('div', { class: 'preview' + (barOnly ? ' bar-only' : ''), 'aria-hidden': 'true' }, bar);
   const grid = h('div', { class: 'pv-grid', ...go('overview:gridSize', 'goGrid') });
@@ -557,7 +560,8 @@ const PAGE = {
   panel: () => ({
     top: preview({ barOnly: true, links: true }),
     body: [
-      group(t('onBar'), t('onBarSub'), iconToggles()),
+      group(t('onBar'), t('onBarSub'), iconToggles(),
+        choiceRow('layoutLook', [['flag', t('asFlag')], ['letters', t('asLetters')]], { title: t('layoutLook'), sub: t('layoutLookSub') })),
       group(t('clock'), null,
         tileRow('clockPosition', [['left', t('left')], ['center', t('center')], ['right', t('right')]], t('clockPlace')),
         switchRow({ title: t('weekday'), key: 'clockWeekday' }),
@@ -856,7 +860,7 @@ function relocalize() {
 
 // ---------------------------------------------------------------- back to the default look
 const LOOKS = ['accent', 'barStyle', 'menuStyle', 'overviewStyle', 'animations', 'clockWeekday', 'clockDate', 'clockSeconds', 'clockPosition',
-  'showMouse', 'showHeadset', 'showMic', 'showLayout', 'showNetwork', 'showVolume', 'workspaces', 'livePreviews', 'altTab', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
+  'showMouse', 'showHeadset', 'showMic', 'showLayout', 'layoutLook', 'showNetwork', 'showVolume', 'workspaces', 'livePreviews', 'altTab', 'dockSize', 'dockZoom', 'gridSize', 'winKey', 'hotCorner'];
 function confirmReset() {
   openDialog(h('div', { 'data-dialog': 'reset' },
     h('h2', {}, t('resetAsk')),

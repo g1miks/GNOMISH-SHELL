@@ -320,6 +320,12 @@ html[data-menus="black"] { --menu-bg: #141416; --menu-off: #2b2b2f; }
 .preview.bar-only { height: 64px; --bar-h: 32px; background: var(--wall); }
 .preview.bar-only .pv-bar { font-size: 13px; }
 .preview.bar-only .pv-icons svg { width: 15px; height: 15px; }
+/* The keyboard layout, as on the bar. */
+.pv-icons { align-items: center; }
+.pv-icons .flag { display: block; width: 16px; height: 11px; border-radius: 2px; }
+.pv-icons .flag.letters { width: auto; height: auto; font-weight: 700; }
+.preview.bar-only .pv-icons .flag { width: 22px; height: 15px; border-radius: 3px; }
+.preview.bar-only .pv-icons .flag.letters { width: auto; font-size: 12px; line-height: 15px; }
 .hot-ping {
   position: absolute; left: 0; top: 0; z-index: 2; width: 26px; height: 26px; margin: -13px 0 0 -13px;
   border-radius: 50%; background: var(--accent); opacity: 0; pointer-events: none;

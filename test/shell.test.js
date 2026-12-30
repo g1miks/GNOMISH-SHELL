@@ -77,12 +77,15 @@ test('no keys taken from programs: after Win+L the password is typed as ever', (
 });
 
 test('keyboard layout: the flag of its country, two letters where there is none', () => {
-  const { FLAGS, region, flag } = require('../src/renderer/flags');
+  const { FLAGS, region, flag, mark } = require('../src/renderer/flags');
   assert.equal(region('ru-RU'), 'RU');
   assert.equal(region('sr-Latn-RS'), 'RS');
   assert.equal(region('uk'), 'UA');
   assert.match(flag('en-US'), /^<svg class="flag"/);
   assert.match(flag('ar-SA'), />AR</);
+  assert.equal(mark('en-US', 'flag'), flag('en-US'));
+  assert.match(mark('en-US', 'letters'), />EN</);
+  assert.match(mark('ru-RU', 'letters'), />RU</);
   assert.match(flag('<b>'), />B<|>\?</); // nothing of it gets into the page as it is
   assert.match(flag(''), />\?</);
   for (const [k, body] of Object.entries(FLAGS)) assert.doesNotMatch(body, /NaN|undefined/, k);

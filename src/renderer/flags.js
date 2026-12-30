@@ -97,8 +97,12 @@
   function flag(locale) {
     const body = FLAGS[region(locale)];
     if (body) return `<svg class="flag" viewBox="0 0 ${W} ${H}">${body}</svg>`;
-    return `<span class="flag letters">${String(locale).slice(0, 2).toUpperCase().replace(/[^A-Z]/g, '') || '?'}</span>`;
+    return `<span class="flag letters">${code(locale)}</span>`;
   }
-  const api = { FLAGS, region, flag };
+  // 'ru-RU' -> 'RU', 'en-US' -> 'EN'
+  const code = (locale) => String(locale).slice(0, 2).toUpperCase().replace(/[^A-Z]/g, '') || '?';
+  // As the user has it (prefs.js, layoutLook): the flag or plain letters.
+  const mark = (locale, look) => (look === 'letters' ? `<span class="flag letters plain">${code(locale)}</span>` : flag(locale));
+  const api = { FLAGS, region, flag, mark };
   if (typeof module === 'object') module.exports = api; else window.FLAG = api;
 })();
