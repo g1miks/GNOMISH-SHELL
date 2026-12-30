@@ -95,6 +95,14 @@ test('keyboard layout: the language counts, the keyboard only where Windows has 
   assert.equal(langId(-0x0ffefbf7), 0x0409); // f0010409, sign-extended: US-International
 });
 
+test('the desktop covers the screen, but is no game', { skip: process.platform !== 'win32' }, () => {
+  const win32 = require('../src/win32');
+  const desktop = (win32.desktopHost() || {}).hwnd;
+  if (!desktop) return; // no desktop here (a build machine)
+  assert.equal(win32.looksLikeGame(desktop), false);
+  assert.equal(win32.looksLikeGame(0), false);
+});
+
 test('processes: this one is found, with its file and command line', { skip: process.platform !== 'win32' }, () => {
   const processes = require('../src/processes');
   const me = processes.byName([path.basename(process.execPath).toLowerCase()]).find((p) => p.pid === process.pid);

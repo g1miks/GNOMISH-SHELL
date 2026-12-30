@@ -1053,6 +1053,7 @@ function watchLag(tag, ms = 1500) {
   setTimeout(() => { clearInterval(iv); dlog(`main-thread lag ${tag}: worst=${worst}ms stalls(>12ms)=${n} total=${total}ms`); }, ms);
 }
 
+let overviewLight = false; // opened over a game
 async function showOverview(mode = 'windows', bar = mainBar) {
   if (!overview) return;
   if (overviewOpen) { overview.webContents.send('overview:mode', mode); return; }
@@ -1072,8 +1073,12 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   const fg = win32.foregroundWindow();
   // Full size: it is shown full size first (a small picture stretched over the screen was a blur).
   // The usual one, scaled to the preview, replaces it once the flight has landed.
-  const fgShot = fg && !overview.isVisible() && popoverKind === null && !ownHwnds().includes(fg)
-    ? captureWindowAsync(fg, 0, 400, true, { front: ++frontSeq, keep: !thumbCache.has(fg) }) : null;
+  const overOther = fg && !overview.isVisible() && popoverKind === null && !ownHwnds().includes(fg);
+  // Over a game the page does without what costs the graphics card most (see `light` there), and the game itself is
+  // not asked to draw its preview (many never answer): it is made from this picture.
+  const game = !!overOther && win32.looksLikeGame(fg);
+  if (!overview.isVisible()) overviewLight = game; // (else turned around while closing: as it was)
+  const fgShot = overOther ? captureWindowAsync(fg, 0, 400, true, { front: ++frontSeq, keep: game || !thumbCache.has(fg) }) : null;
   overviewOpen = true;
   pauseHoverFocus('overview', true);
   closePopover({ restore: false });
@@ -1097,18 +1102,20 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   for (const w of windows) if (thumbCache.has(w.hwnd)) cached[w.hwnd] = thumbCache.get(w.hwnd);
   const ready = rendererReady(moved ? 600 : 300); // laid out anew for the other monitor
   // resume: still on screen (closing) — the renderer turns the animation around instead of restarting.
-  overview.webContents.send('overview:open', { windows, desks, mode, thumbs: cached, front: front ? frontSeq : 0, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
+  overview.webContents.send('overview:open', { windows, desks, mode, light: overviewLight, thumbs: cached, front: front ? frontSeq : 0, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
   // Windows never seen before get their picture as soon as it can be had. The others have one, and the page puts
   // fresh ones in only once the flight is over: having every window drawn anew in its first moments cost it frames.
   captureThumbnails(windows.filter((w) => !thumbCache.has(w.hwnd)), gen);
   // The picture of the window in front takes the longest (it is a screenful): the renderer lays out everything
   // else meanwhile, and puts it in at last.
+  let gameShown = false;
   if (front) {
     const cap = await Promise.race([fgShot, new Promise((r) => setTimeout(() => r(null), 150))]);
     let picture = null;
     if (cap && cap.sent) {
       if (rawShot && rawShot.hwnd === fg) rawShot = null; // a fresh preview follows
-      if (cap.data) setTimeout(() => keepFront(cap), 0);
+      gameShown = game && !!cap.data;
+      if (cap.data) setTimeout(() => keepFront(cap, game), game ? THUMBS_AFTER_MS : 0);
     } else if (cap && gen === overviewGen) {
       const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
       picture = { url: 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64'), w: cap.width, h: cap.height };
@@ -1126,7 +1133,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   overview.show();
   overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
   setTimeout(() => {
-    if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd]), gen);
+    if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd] && !(gameShown && w.hwnd === fg)), gen);
   }, THUMBS_AFTER_MS);
   // Opened over a game or a video: the bar comes back with the overview (which leaves its strip
   // free), fading in while it opens — not before it, over the game, and not a second later.
@@ -1143,8 +1150,8 @@ async function showOverview(mode = 'windows', bar = mainBar) {
 
 const THUMBS_AFTER_MS = 160; // most of the way is behind them by then
 // The first picture ever of a window; kept only if the usual capture fails (games PrintWindow draws black).
-function keepFront(cap) {
-  if (quitting || thumbCache.has(cap.hwnd)) return;
+function keepFront(cap, anew = false) {
+  if (quitting || (!anew && thumbCache.has(cap.hwnd))) return;
   const t = thumbFromCapture(cap);
   thumbCache.set(cap.hwnd, t);
   if (overviewOpen && alive(overview)) overview.webContents.send('overview:thumbs', { [cap.hwnd]: t });
@@ -1155,7 +1162,11 @@ async function captureThumbnails(windows, gen) {
   const t0 = Date.now();
   // On another workspace nothing moves: the picture taken when the window was last seen will do.
   const elsewhere = (w) => !!desktops.state && w.desk !== desktops.state.current;
-  const visible = windows.filter((w) => !w.minimized && !(elsewhere(w) && thumbCache.has(w.hwnd)));
+  // Nor is a game behind other windows asked again, and one without a picture comes last: it may never answer,
+  // which costs the helper its life and all the others in the queue their pictures.
+  const game = new Set(windows.filter((w) => !w.minimized && win32.looksLikeGame(w.hwnd)).map((w) => w.hwnd));
+  const visible = windows.filter((w) => !w.minimized && !((elsewhere(w) || game.has(w.hwnd)) && thumbCache.has(w.hwnd)))
+    .sort((a, b) => game.has(a.hwnd) - game.has(b.hwnd));
   const failed = [];
   await Promise.all(visible.map(async (w) => {
     try {

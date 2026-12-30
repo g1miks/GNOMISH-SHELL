@@ -607,7 +607,7 @@ let liveTurn = 0; // a start that is overtaken (closed, opened again) gives up
 let liveComing = false;
 let liveEnd = null;
 async function startMoving() {
-  if (live || liveComing || !state.open || state.mode !== 'windows' || !window.PREFS || window.PREFS.livePreviews === false) return;
+  if (live || liveComing || state.light || !state.open || state.mode !== 'windows' || !window.PREFS || window.PREFS.livePreviews === false) return;
   const turn = ++liveTurn;
   const current = () => turn === liveTurn && state.open;
   liveComing = true;
@@ -1471,6 +1471,8 @@ function unparkVideo() {
 function wallpaperPlay() {
   clearTimeout(wpPauseTimer);
   clearTimeout(wpParkTimer);
+  // Over a game the wallpaper stands still: its decoder starting up held the overview for up to 60 ms.
+  if (state.light && wpCanvas.classList.contains('ready')) return;
   // The capture starts once the opening animation is over (starting it costs frames); until then the
   // card shows the picture it kept from last time. A let-go video is loaded again at the same moment,
   // and a paused one plays on only then too: its decoder waking up and the first frames drawn into
@@ -1550,8 +1552,9 @@ async function frontPicture(token) {
   frontCame = null;
   return f && f.token === token && f.picture ? f : null;
 }
-api.on('overview:open', async ({ windows, desks, mode, thumbs, front, token, resume, place }) => {
+api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, token, resume, place }) => {
   state.open = true;
+  state.light = !!light; // over a game: no moving previews, no moving wallpaper
   shotWanted = front || 0;
   shot = null;
   if (place) {

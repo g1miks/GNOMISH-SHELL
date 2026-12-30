@@ -693,6 +693,10 @@ function coversMonitor(hwnd) {
   return r.left <= i.mon.left && r.top <= i.mon.top && r.right >= i.mon.right && r.bottom >= i.mon.bottom;
 }
 
+// A game, as far as can be told from outside: a window over the whole monitor that is no browser or video player.
+const PLAYERS = /^(Chrome_WidgetWin_|MozillaWindowClass|ApplicationFrameWindow|Qt\d*QWindow|mpv|MediaPlayerClassicW|PotPlayer)/;
+const looksLikeGame = (hwnd) => coversMonitor(hwnd) && isTaskWindow(hwnd) && !DESKTOP_CLASSES.has(className(hwnd)) && !PLAYERS.test(className(hwnd));
+
 // The same question for a monitor the foreground window is not on (several monitors): a game or video
 // stays fullscreen there while the user works on another one, so the window on top of that monitor
 // decides. Small always-on-top windows (picture-in-picture, overlays) over it do not.
@@ -1187,6 +1191,7 @@ module.exports = {
   foregroundIsFullscreen,
   coveredByForeground,
   coversMonitor,
+  looksLikeGame,
   foregroundInfo,
   keepBelowBar,
   getHoverFocus,
