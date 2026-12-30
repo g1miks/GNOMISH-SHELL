@@ -721,7 +721,7 @@ async function windowsForOverview() {
   const ob = overviewBounds();
   await Promise.all(list.map(async (w) => {
     w.canEnd = processes.canEnd(w.exe);
-    w.icon = await apps.iconAt(w.exe, Math.round(50 * overviewBar().scale()));
+    w.icon = await apps.programIcon(w.exe, Math.round(50 * overviewBar().scale()));
     if (w.rect && !w.minimized) {
       const d = screen.screenToDipRect(null, { x: w.rect.left, y: w.rect.top, width: w.rect.right - w.rect.left, height: w.rect.bottom - w.rect.top });
       w.rect = { x: d.x - ob.x, y: d.y - ob.y, w: d.width, h: d.height };
@@ -1320,7 +1320,7 @@ const switcher = makeSwitcher({
     const bar = (at && [...bars.values()].find((b) => samePoint(b.phys(), at.mon))) || mainBar;
     return { bounds: bar.bounds(), scale: bar.scale() };
   },
-  icon: (exe, scale) => apps.iconAt(exe, Math.round(48 * scale)),
+  icon: (exe, scale) => apps.programIcon(exe, Math.round(48 * scale)),
   ready: () => rendererReady(400),
   letClicksIn: (win) => win32.letClicksIn(win32.hwndFromBuffer(win.getNativeWindowHandle())),
   picture: (hwnd) => { if (rawShot) keepRawShot(); return thumbCache.get(hwnd); },
@@ -1626,7 +1626,7 @@ ipcMain.handle('programs:list', async () => {
 ipcMain.handle('programs:set', (_e, key, what) => audio.setProgram(key, { level: what && what.level, muted: what && what.muted }));
 ipcMain.handle('programs:icon', (_e, key, px) => {
   const exe = programExe.get(key);
-  return exe ? apps.iconAt(exe, Math.min(128, Math.max(16, Math.round(Number(px) || 24)))) : null;
+  return exe ? apps.programIcon(exe, Math.min(128, Math.max(16, Math.round(Number(px) || 24)))) : null;
 });
 
 // Media player in the calendar: media.js tells what is playing while the calendar is open. The cover (some

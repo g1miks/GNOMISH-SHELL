@@ -239,6 +239,8 @@ let rawCatalog = []; // before the hidden filter
 let blankIcon = null;
 async function isBlankIcon(file) {
   try {
+    // Windows gives the blank one for some programs that do have an icon (Roblox), so the file itself is asked first.
+    if (/\.(exe|dll)$/i.test(file) && win32.hasIcon(file)) return false;
     if (!blankIcon) blankIcon = (await app.getFileIcon('C:\\__gnomish_no_such_file__.exe', { size: 'large' })).toBitmap();
     const img = await app.getFileIcon(file, { size: 'large' });
     return img.isEmpty() || Buffer.compare(img.toBitmap(), blankIcon) === 0;
@@ -359,6 +361,8 @@ function iconFor(source) {
   loadIconCache();
   const key = iconKey(source);
   if (iconCache.has(key)) return Promise.resolve(iconCache.get(key));
+  // An update moved the program to another folder (Roblox, Discord): the picture it had, until the next scan finds it.
+  if (key === source) for (const [k, url] of iconCache) if (k.startsWith(source + '|')) return Promise.resolve(url);
   if (iconPending.has(key)) return iconPending.get(key);
   const p = extractIcon(source).then((url) => {
     iconPending.delete(key);
@@ -403,6 +407,13 @@ async function iconAt(source, px) {
   } catch { /* keep the original */ }
   sizedIcons.set(key, out);
   return out;
+}
+
+// The icon of a running program: that of its shortcut, where it has one. (Some programs carry only a stock picture in
+// their file, and their real icon beside it.)
+async function programIcon(exe, px) {
+  const known = exe && rawCatalog.find((a) => a.iconSource && a.exe && a.exe.toLowerCase() === exe.toLowerCase());
+  return (known && await iconAt(known.iconSource, px)) || iconAt(exe, px);
 }
 
 async function extractIcon(source) {
@@ -472,4 +483,4 @@ function saveFavorites(ids) {
   } catch (e) { console.error('cannot save favorites', e); }
 }
 
-module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, launch, loadFavorites, saveFavorites };
+module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, programIcon, launch, loadFavorites, saveFavorites };

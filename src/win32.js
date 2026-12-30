@@ -869,6 +869,11 @@ const GetIconInfo = user32.func('bool __stdcall GetIconInfo(intptr icon, _Out_ I
 const DestroyIcon = user32.func('bool __stdcall DestroyIcon(intptr icon)');
 const GetObjectW = koffi.load('gdi32.dll').func('int __stdcall GetObjectW(intptr obj, int size, _Out_ BITMAP_T *out)');
 
+// Has this program an icon of its own?
+function hasIcon(file) {
+  const n = PrivateExtractIconsW(file, 0, 0, 0, null, null, 0, 0); // only counted
+  return n > 0 && n !== 0xffffffff;
+}
 // Returns { data: premultiplied BGRA Buffer, width, height } or null.
 function extractIconBitmap(file, index = 0, size = 256) {
   const h = [0], id = [0];
@@ -1202,6 +1207,7 @@ module.exports = {
   captureWindow,
   captureScreenOf,
   extractIconBitmap,
+  hasIcon,
   watchWindows,
   isToastWindow,
   placeToast,
