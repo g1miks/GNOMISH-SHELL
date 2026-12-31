@@ -320,18 +320,25 @@ body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
 #tooltip.on { opacity: 1; transform: translate(-50%, 0); }
 
 /* ------------------------------------------------------------ context menu */
-#ctxmenu {
+.ctx {
   position: fixed; min-width: 210px; max-width: 380px; padding: 6px; border-radius: 12px;
   background: var(--menu-bg); border: 1px solid var(--menu-border);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); z-index: 30;
   animation: menuIn 160ms var(--ease-out);
 }
-#ctxmenu button { display: block; width: 100%; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 8px 12px; border-radius: 8px; transition: background-color 100ms var(--ease); }
-#ctxmenu button:hover { background: var(--item-hover); }
-#ctxmenu button.danger { color: #ff7b63; }
-#ctxmenu button.danger:hover { background: color-mix(in srgb, var(--destructive) 28%, transparent); color: #fff; }
-#ctxmenu .sep { height: 1px; background: var(--menu-border); margin: 4px 6px; }
-#ctxmenu .head { padding: 6px 12px 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
+.ctx button { display: block; width: 100%; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 8px 12px; border-radius: 8px; transition: background-color 100ms var(--ease); }
+.ctx button:hover { background: var(--item-hover); }
+.ctx button.danger { color: #ff7b63; }
+.ctx button.danger:hover { background: color-mix(in srgb, var(--destructive) 28%, transparent); color: #fff; }
+.ctx .sep { height: 1px; background: var(--menu-border); margin: 4px 6px; }
+.ctx .head { padding: 6px 12px 8px; font-weight: 700; color: var(--fg-dim); font-size: 13px; }
+.ctx .note { padding: 0 12px 8px; color: var(--fg-dim); font-size: 13px; }
+.ctx button.more { position: relative; padding-right: 34px; }
+.ctx button.more::after { content: ''; position: absolute; right: 14px; top: 50%; width: 6px; height: 6px; margin-top: -4px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); opacity: 0.7; }
+.ctx button.more.open { background: var(--item-hover); }
+/* The system's menu is long: closer rows, and on a low screen it scrolls. */
+.ctx.long { max-height: calc(100vh - 16px); overflow-y: auto; scrollbar-width: none; }
+.ctx.long button { padding-block: 6px; }
 
 /* ------------------------------------------------------------ modes */
 body.mode-apps #app-grid { opacity: 1; transform: none; pointer-events: auto; }

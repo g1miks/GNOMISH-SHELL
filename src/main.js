@@ -1912,7 +1912,34 @@ ipcMain.handle('rec:toggle', () => { toggleRecording(); });
 ipcMain.handle('rec:state', () => recorder.getState());
 ipcMain.handle('rec:reveal', () => recorder.reveal());
 
+// What the menu of "Show apps" opens (systemMenu in overview.js).
+const system32 = (file) => path.join(process.env.WINDIR || 'C:\\Windows', 'System32', file);
+const SYSTEM_TOOLS = {
+  apps: 'ms-settings:appsfeatures', power: 'ms-settings:powersleep', about: 'ms-settings:about', network: 'ms-settings:network', settings: 'ms-settings:',
+  events: system32('eventvwr.msc'), devices: system32('devmgmt.msc'), disks: system32('diskmgmt.msc'), computer: system32('compmgmt.msc'),
+};
+async function openSystemTool(name) {
+  closePopover({ restore: false });
+  await hideOverview({ restore: false });
+  const to = SYSTEM_TOOLS[name];
+  let ok = true;
+  if (to) ok = to.startsWith('ms-') ? await shell.openExternal(to).then(() => true, () => false) : !(await shell.openPath(to));
+  else if (name === 'explorer') ok = await win32.shellExecuteAsync('explorer.exe');
+  else if (name === 'run') win32.showRun();
+  else if (name === 'desktop') win32.showDesktop();
+  // Windows Terminal comes with Windows 11; without it, PowerShell.
+  else if (name === 'terminal') ok = await win32.shellExecuteAsync('wt.exe') || await win32.shellExecuteAsync('powershell.exe');
+  else if (name === 'terminal-admin') {
+    const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
+    let there = true;
+    try { fs.lstatSync(wt); } catch { there = false; }
+    ok = await win32.shellExecuteAsync(there ? wt : 'powershell.exe', there ? `-d "${require('os').homedir()}"` : '', 'runas'); // false as well when the user says no
+  }
+  if (!ok) slog('did not open:', name);
+  return ok;
+}
 ipcMain.handle('system:action', async (_e, action) => {
+  if (action.startsWith('open:')) return openSystemTool(action.slice(5));
   const run = (cmd, args) => execFile(cmd, args, { windowsHide: true });
   switch (action) {
     case 'taskmgr': {

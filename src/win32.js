@@ -1245,6 +1245,9 @@ module.exports = {
   unwatchWindows,
   lastCaptureLit: () => finishBitmap.lastLit,
   wakeWindows,
+  // Not waited for: Windows answers only once the user has (the question whether to run it as administrator).
+  // -> Promise<boolean>
+  shellExecuteAsync: (file, params = '', verb = 'open') => new Promise((r) => ShellExecuteW.async(0, verb, file, params, null, 1, (e, x) => r(!e && Number(x) > 32))),
   // show: whether the program may show its window (the guardian has none)
   shellExecute: (file, params, show = false) => Number(ShellExecuteW(0, 'open', file, params, null, show ? 1 /* SW_SHOWNORMAL */ : SW_HIDE)) > 32,
   getTaskbarState,

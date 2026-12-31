@@ -1161,21 +1161,51 @@ function appMenu(ev, app, wins, name, icon) {
   openMenu(ev.clientX, ev.clientY, items, icon);
 }
 
+// items: { label, run, danger } | { label, sub: items } | { head } | { note } | 'sep'
+function fillMenu(m, items) {
+  m.textContent = '';
+  for (const it of items) {
+    const text = it === 'sep' ? 'sep' : it.head ? 'head' : it.note ? 'note' : '';
+    if (text) { const d = document.createElement('div'); d.className = text; d.textContent = it[text] || ''; m.appendChild(d); continue; }
+    const b = document.createElement('button');
+    b.textContent = it.label;
+    if (it.danger) b.classList.add('danger');
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    if (it.sub) {
+      b.classList.add('more');
+      b.addEventListener('click', () => openSub(b, it.sub));
+    } else b.addEventListener('click', () => { closeMenu(); it.run(); });
+    if (m.id === 'ctxmenu') b.addEventListener('mouseenter', () => { if (it.sub) openSub(b, it.sub); else closeSub(); });
+    m.appendChild(b);
+  }
+}
+// Beside its row: to the right, or to the left where there is no room.
+function openSub(row, items) {
+  if (row.classList.contains('open')) return;
+  closeSub();
+  const m = $('#ctxsub'), main = $('#ctxmenu'), r = row.getBoundingClientRect();
+  fillMenu(m, items);
+  m.hidden = false;
+  row.classList.add('open');
+  const w = m.offsetWidth, h = m.offsetHeight, right = main.offsetLeft + main.offsetWidth + 4;
+  const fits = right + w + 8 <= innerWidth;
+  const left = fits ? right : Math.max(8, main.offsetLeft - w - 4);
+  const top = Math.max(8, Math.min(r.top - 6, innerHeight - h - 8));
+  m.style.left = Math.round(left) + 'px';
+  m.style.top = Math.round(top) + 'px';
+  m.style.transformOrigin = `${fits ? 0 : w}px ${Math.round(r.top + r.height / 2 - top)}px`;
+}
+function closeSub() {
+  $('#ctxsub').hidden = true;
+  $('#ctxmenu .more.open')?.classList.remove('open');
+}
+
 function openMenu(x, y, items, icon) {
   const m = $('#ctxmenu');
   closeMenu();
   hideTooltip();
-  m.textContent = '';
-  for (const it of items) {
-    if (it === 'sep') { const s = document.createElement('div'); s.className = 'sep'; m.appendChild(s); continue; }
-    if (it.head) { const h = document.createElement('div'); h.className = 'head'; h.textContent = it.head; m.appendChild(h); continue; }
-    const b = document.createElement('button');
-    b.textContent = it.label;
-    if (it.danger) b.className = 'danger';
-    b.addEventListener('mousedown', (e) => e.preventDefault());
-    b.addEventListener('click', () => { closeMenu(); it.run(); });
-    m.appendChild(b);
-  }
+  fillMenu(m, items);
+  m.classList.toggle('long', items.length > 14);
   m.hidden = false;
   // Its layout size: the rectangle on screen is still small at the start of the opening animation.
   const w = m.offsetWidth, h = m.offsetHeight;
@@ -1201,13 +1231,14 @@ function openMenu(x, y, items, icon) {
 }
 function closeMenu() {
   $('#ctxmenu').hidden = true;
+  closeSub();
   document.querySelector('.dash-item.menu-open')?.classList.remove('menu-open');
 }
-addEventListener('mousedown', (e) => { if (!$('#ctxmenu').hidden && !e.target.closest('#ctxmenu')) closeMenu(); }, true);
+addEventListener('mousedown', (e) => { if (!$('#ctxmenu').hidden && !e.target.closest('.ctx')) closeMenu(); }, true);
 
 // ================================================================ clicks on empty space
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.win, .app, .ws-side, .ws-thumb, #dash, #search, #ctxmenu, #dots, button')) return;
+  if (e.target.closest('.win, .app, .ws-side, .ws-thumb, #dash, #search, .ctx, #dots, button')) return;
   if (state.mode === 'search') { $('#search-input').value = ''; runSearch(''); return; }
   if (state.mode === 'apps') { setMode('windows'); return; }
   api.hideOverview();
@@ -1217,6 +1248,35 @@ $('#show-apps').addEventListener('click', () => {
   if (state.mode === 'search') $('#search-input').value = '';
   setMode(state.mode === 'apps' ? 'windows' : 'apps');
 });
+// The menu Windows has on its Start button (Win+X), in the same order.
+const LEAVE = { // label, question, what it means
+  logout: ['logoutDots', 'logoutAsk', 'willSignOut'], shutdown: ['shutdownDots', 'shutdownAsk', 'appsWillClose'], restart: ['restartDots', 'restartAsk', 'appsWillClose'],
+};
+function systemMenu(ev) {
+  const icon = $('#show-apps');
+  const tool = (key, action) => ({ label: tr(key), run: () => api.system(action) });
+  const ask = (action) => ({ label: tr(LEAVE[action][0]), run: () => openMenu(0, 0, [
+    { head: tr(LEAVE[action][1]) }, { note: tr(LEAVE[action][2]) },
+    { label: tr(action), danger: true, run: () => api.system(action) }, { label: tr('cancel'), run: () => {} },
+  ], icon) });
+  openMenu(ev.clientX, ev.clientY, [
+    tool('sysApps', 'open:apps'), tool('sysPower', 'open:power'), tool('sysEvents', 'open:events'), tool('sysAbout', 'open:about'),
+    tool('sysDevices', 'open:devices'), tool('sysNetwork', 'open:network'), tool('sysDisks', 'open:disks'), tool('sysComputer', 'open:computer'),
+    tool('sysTerminal', 'open:terminal'), tool('sysTerminalAdmin', 'open:terminal-admin'),
+    'sep',
+    tool('taskManager', 'taskmgr'), tool('settings', 'open:settings'), tool('explorer', 'open:explorer'),
+    { label: tr('sysSearch'), run: () => { setMode('windows'); $('#search-input').focus(); pulseSearch(); } },
+    tool('sysRun', 'open:run'),
+    'sep',
+    { label: tr('sysLeave'), sub: [ask('logout'), tool('sleep', 'sleep'), ask('shutdown'), ask('restart')] },
+    tool('sysDesktop', 'open:desktop'),
+  ], icon);
+}
+// The field is ready to type in all the time; this shows where it is.
+function pulseSearch() {
+  if (!reduceMotion.matches) $('#search').animate({ transform: ['scale(1)', 'scale(1.05)', 'scale(1)'] }, { duration: 320, easing: 'ease-out' });
+}
+$('#show-apps').addEventListener('contextmenu', (ev) => { ev.preventDefault(); systemMenu(ev); });
 $('#show-apps').addEventListener('mouseenter', () => showTooltip($('#show-apps'), tr('showApps')));
 $('#show-apps').addEventListener('mouseleave', hideTooltip);
 

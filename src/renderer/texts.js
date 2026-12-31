@@ -24,6 +24,11 @@
     updateFailed: (v) => 'Version ' + v + ' did not start', updateFailedWhy: 'The previous version is back',
     endTask: 'End task', endTaskFailed: (name) => 'Could not end ' + name, endTaskWhy: 'Windows did not allow it: the app runs as administrator or is protected',
 
+    // the menu of "Show apps", as Windows' own (Win+X)
+    sysApps: 'Installed apps', sysPower: 'Power Options', sysEvents: 'Event Viewer', sysAbout: 'System', sysDevices: 'Device Manager',
+    sysNetwork: 'Network Connections', sysDisks: 'Disk Management', sysComputer: 'Computer Management', sysTerminal: 'Terminal', sysTerminalAdmin: 'Terminal (Admin)',
+    sysSearch: 'Search', sysRun: 'Run', sysLeave: 'Shut down or sign out', sysDesktop: 'Desktop',
+
     // calendar, player, notifications
     prevMonth: 'Previous month', nextMonth: 'Next month', prevTrack: 'Previous track', nextTrack: 'Next track', play: 'Play', pause: 'Pause',
     noNotifications: 'No notifications', noNotifAccess: 'No access to notifications (Settings → Privacy & security → Notifications)',
@@ -79,6 +84,10 @@
     updated: (v) => 'Обновлено до версии ' + v, updatedText: 'Что нового: Gnomish Центр → «Система»',
     updateFailed: (v) => 'Версия ' + v + ' не запустилась', updateFailedWhy: 'Возвращена прежняя версия',
     endTask: 'Завершить задачу', endTaskFailed: (name) => 'Не удалось завершить: ' + name, endTaskWhy: 'Windows не разрешила: приложение запущено от администратора или защищено',
+
+    sysApps: 'Установленные приложения', sysPower: 'Управление электропитанием', sysEvents: 'Просмотр событий', sysAbout: 'Система', sysDevices: 'Диспетчер устройств',
+    sysNetwork: 'Сетевые подключения', sysDisks: 'Управление дисками', sysComputer: 'Управление компьютером', sysTerminal: 'Терминал', sysTerminalAdmin: 'Терминал (Администратор)',
+    sysSearch: 'Найти', sysRun: 'Выполнить', sysLeave: 'Завершение работы или выход из системы', sysDesktop: 'Рабочий стол',
 
     prevMonth: 'Предыдущий месяц', nextMonth: 'Следующий месяц', prevTrack: 'Предыдущий трек', nextTrack: 'Следующий трек', play: 'Воспроизвести', pause: 'Пауза',
     noNotifications: 'Нет уведомлений', noNotifAccess: 'Нет доступа к уведомлениям (Параметры → Конфиденциальность → Уведомления)',
