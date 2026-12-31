@@ -1054,6 +1054,7 @@ function watchBarFrames(hwnd) {
   frameWatchAt = Date.now();
   topbar.webContents.send('frames:watch', 8000);
 }
+ipcMain.on('diag:live', (_e, why) => slog('no moving previews:', why.slice(0, 200)));
 ipcMain.on('diag:frames', (_e, info) => {
   const worst = Math.round(Number(info && info.worst) || 0);
   slog(`bar frames stalled: worst ${worst}ms, ${Math.round(Number(info && info.over) || 0)} gaps over 250ms; lately:`, health.recentTrace(10000));
@@ -2316,6 +2317,10 @@ async function startCatalog() {
 app.whenReady().then(async () => {
   if (updateNews.leave) return;
   const t0 = Date.now();
+  // For the log: the parts of the start that took their time.
+  const slowParts = [];
+  let partAt = t0;
+  const part = (name) => { const now = Date.now(); if (now - partAt >= 50) slowParts.push(name + ' ' + (now - partAt) + 'ms'); partAt = now; };
   health.init(path.dirname(prefs.file()));
   health.log('---- start', 'v' + app.getVersion(), 'pid ' + process.pid, 'at +' + Math.round(process.uptime() * 1000) + 'ms',
     `(program ${globalThis.bootAt - Math.round(process.getCreationTime())}ms, own code ${loadedAt - globalThis.bootAt}ms, Electron ${Date.now() - loadedAt}ms)`,
@@ -2336,7 +2341,9 @@ app.whenReady().then(async () => {
   settings.running = true; // cleared on a clean exit; the guardian acts only if it is still set
   settings.pid = process.pid; // ...by the shell it watches
   saveSettings();
+  part('settings');
   createTopbar();
+  part('bar');
   // The bar comes first: at sign-in the machine is busy with everything else starting, and three
   // pages loading at once made each of them (the bar too) slower. The overview and the menus are
   // created once the bar is on screen (or after 1.5 s at the latest); nobody opens them sooner.
@@ -2360,6 +2367,7 @@ app.whenReady().then(async () => {
   topbar.once('ready-to-show', () => { topbarShown = true; setTimeout(createRest, 0); startUpdates(); });
   setTimeout(createRest, 1500);
   applyTaskbar(settings.hideTaskbar);
+  part('taskbar');
   hoverOriginal = win32.getHoverFocus();
   // A shell that died while hover focus was on leaves it on in memory until sign-out:
   // the shell's own setting being on is then the more likely reason, not the user's choice.
@@ -2368,11 +2376,13 @@ app.whenReady().then(async () => {
   settings.hoverOriginal = hoverOriginal;
   saveSettings();
   applyHoverFocus();
+  part('focus on hover');
   setTimeout(() => { if (!quitting) startGuardian(); }, 3000); // another process starting: not while the bar is still coming up
 
   syncSuperHook();
   syncCorner();
   globalShortcut.register('Alt+F1', () => toggleOverview());
+  part('keys');
   recorder.init(preload, dlog);
   // getDisplayMedia, for the whole session (one handler): the screen recorder's page gets the
   // primary screen; the overview gets the desktop's host window, from which scene / web wallpapers
@@ -2402,7 +2412,8 @@ app.whenReady().then(async () => {
 
   // Not waited for: on the first run this takes seconds, and everything below has to work meanwhile.
   startCatalog().catch((e) => slog('app list failed:', (e && e.stack) || String(e)));
-  slog('startup done', (Date.now() - t0) + 'ms', 'at +' + Math.round(process.uptime() * 1000) + 'ms', 'work area top ' + win32.workAreaTop(mainBar.phys()), 'taskbar ' + (win32.explorerTray() ? 'found' : 'missing'));
+  part('the rest');
+  slog('startup done', (Date.now() - t0) + 'ms' + (slowParts.length ? ` (${slowParts.join(', ')})` : ''), 'at +' + Math.round(process.uptime() * 1000) + 'ms', 'work area top ' + win32.workAreaTop(mainBar.phys()), 'taskbar ' + (win32.explorerTray() ? 'found' : 'missing'));
   // Restoring the Windows taskbar on exit changes the work area too: by then the windows are
   // being destroyed, and touching them threw an error dialog that kept the process alive.
   // A mode change (a game starting, a monitor waking) comes as a burst of these: handled once it settles.

@@ -622,7 +622,7 @@ async function startMoving() {
     }, current);
     if (current()) live = got; else if (got) got.stop();
   } catch (e) {
-    console.log('live previews: ' + e.message);
+    api.liveFailed('overview, ' + e.message);
   } finally {
     if (turn === liveTurn) liveComing = false;
   }

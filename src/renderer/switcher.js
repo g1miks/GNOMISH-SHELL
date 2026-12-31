@@ -142,8 +142,9 @@ api.on('switcher:shown', async () => {
   void panel.offsetWidth;
   body.classList.add('shown');
   requestAnimationFrame(() => body.classList.remove('still'));
-  // Alive once the panel has come up: starting the capture must not hold up the animation.
-  await new Promise((r) => setTimeout(r, 90));
+  // Alive once the panel has come up: starting the capture must not hold up the animation, and a quick Alt+Tab is
+  // over before it would be worth it.
+  await new Promise((r) => setTimeout(r, 220));
   if (mine !== turn || !window.PREFS || window.PREFS.livePreviews === false) return;
   try {
     const all = await api.switcherLive(Object.fromEntries(items.filter((it) => !it.minimized).map((it) => [it.hwnd, Math.round(it.w * devicePixelRatio)])));
@@ -153,7 +154,7 @@ api.on('switcher:shown', async () => {
       return it && { frame: it.el.querySelector('.frame'), w: it.w, h: it.h };
     }, () => mine === turn);
     if (mine === turn) live = got; else if (got) got.stop();
-  } catch (e) { console.log('switcher, live: ' + e.message); }
+  } catch (e) { api.liveFailed('Alt+Tab, ' + e.message); }
 });
 api.on('switcher:select', select);
 api.on('switcher:thumb', ({ hwnd, url }) => { const it = items.find((i) => i.hwnd === hwnd); if (it) picture(it, url); });

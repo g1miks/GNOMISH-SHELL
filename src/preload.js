@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   recChunk: (data) => ipcRenderer.send('rec:chunk', data),
   recEnd: () => ipcRenderer.send('rec:end'),
   recFailed: (message) => ipcRenderer.send('rec:failed', message),
+  liveFailed: (why) => ipcRenderer.send('diag:live', String(why)),
   framesStalled: (info) => ipcRenderer.send('diag:frames', info),
   on: (channel, fn) => {
     const allowed = ['bar:away', 'bar:open', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',

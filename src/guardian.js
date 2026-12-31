@@ -2,6 +2,7 @@
 //   guardian.js <shellPid> <settings.json>
 // When the shell process disappears without having restored the Windows taskbar (a crash or a
 // forced kill), this puts the taskbar back and asks apps to re-register their tray icons.
+// And one that has quit but does not come to its end (a thread of Chromium waiting for Windows for good) is ended.
 const fs = require('fs');
 const path = require('path');
 
@@ -35,8 +36,25 @@ function recover() {
 }
 
 if (!shellPid || !settingsPath) process.exit(1);
+// Has it quit? Its settings say so, or belong to the next shell already.
+let changedAt = 0, quitAt = 0;
+function lingers() {
+  try {
+    const m = fs.statSync(settingsPath).mtimeMs;
+    if (m !== changedAt) {
+      const s = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      changedAt = m;
+      if (s.running && s.pid === shellPid) quitAt = 0; else quitAt = quitAt || Date.now();
+    }
+  } catch { /* being written: looked at again in a second */ }
+  return quitAt > 0 && Date.now() - quitAt > LINGERS_MS;
+}
+const LINGERS_MS = 8000;
 const timer = setInterval(() => {
-  if (alive(shellPid)) return;
+  if (alive(shellPid)) {
+    if (lingers()) try { process.kill(shellPid); } catch { /* gone this moment */ }
+    return;
+  }
   clearInterval(timer);
   // Give a clean shutdown a moment to finish writing settings first.
   setTimeout(() => { recover(); process.exit(0); }, 1500);

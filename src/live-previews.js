@@ -6,7 +6,7 @@
 // capture each, and would have the mouse pointer drawn in wherever it lies over them, unseen, under
 // the overview.
 //
-// The window exists only while the overview (or the Alt+Tab panel) is open. Nobody sees it, it takes no focus, and it is a tool
+// The window exists only while the overview (or the Alt+Tab panel) is open, and a little longer (see close). Nobody sees it, it takes no focus, and it is a tool
 // window: not in Alt+Tab, nor among the shell's own list of windows.
 const koffi = require('koffi');
 
@@ -65,13 +65,17 @@ function visiblePart(hwnd, size) {
   return { x, y, w: Math.min(s.w, size.w - x), h: Math.min(s.h, size.h - y) };
 }
 
+// Chromium may be only just starting to capture the window, or have yet to stop (a quick Alt+Tab). Taken away under
+// its hands, the window could leave it waiting for Windows for good: no moving previews any more, and a shell that
+// never got to its end when it was quit. By then it has given up by itself (after 10 s).
+const GONE_AFTER_MS = 12000;
 const opened = new Map(); // who asked (the overview, the switcher) -> { hwnd, thumbs }
 function close(who) {
   const o = opened.get(who);
   if (!o) return;
   opened.delete(who);
   for (const t of o.thumbs) DwmUnregisterThumbnail(t);
-  DestroyWindow(o.hwnd);
+  setTimeout(() => DestroyWindow(o.hwnd), GONE_AFTER_MS);
 }
 // widths: { hwnd: the preview's width in device pixels }.
 // -> { source (for getUserMedia), width, height, at: { hwnd: { x, y, w, h } } }, or null
