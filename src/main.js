@@ -556,7 +556,7 @@ function updateBars() {
   }
   for (const d of others) {
     if (bars.has(d.id) || openingBars.has('bar ' + d.id)) continue;
-    if (restingBars.has(d.id)) { slog('monitor back:', d.id, JSON.stringify(d.bounds)); restingBars.get(d.id).wake(); continue; }
+    if (restingBars.has(d.id) && alive(restingBars.get(d.id).win)) { slog('monitor back:', d.id, JSON.stringify(d.bounds)); restingBars.get(d.id).wake(); continue; }
     slog('bar for monitor', d.id, JSON.stringify(d.bounds), 'scale ' + d.scaleFactor);
     openBar(d.id);
   }
@@ -783,6 +783,23 @@ function endWarming() {
   overview.hide();
   overview.setIgnoreMouseEvents(false);
   overview.setOpacity(1);
+  freeVideoSoon();
+}
+// Chromium keeps what it has drawn with in the graphics card's memory for as long as there is room: over 200 MB after
+// a few openings, half of which nothing needs any more, and a game may. Told that memory is short, it lets go
+// of it; the next opening is as smooth as without.
+const FREE_VIDEO_AFTER_MS = 15000;
+let freeVideoTimer = null;
+function freeVideoSoon() {
+  clearTimeout(freeVideoTimer);
+  freeVideoTimer = setTimeout(() => {
+    if (quitting || overviewOpen || !alive(overview) || overview.isVisible()) return;
+    const d = overview.webContents.debugger;
+    try {
+      d.attach('1.3');
+      d.sendCommand('Memory.simulatePressureNotification', { level: 'moderate' }).catch(() => {}).finally(() => { try { d.detach(); } catch { /* gone */ } });
+    } catch { /* the developer tools are open */ }
+  }, FREE_VIDEO_AFTER_MS);
 }
 
 // Windows for the overview, with their on-screen rect in overview-window DIPs (so the
@@ -1354,6 +1371,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       overviewHideTimer = null;
+      freeVideoSoon();
       if (gen === overviewGen && !overviewOpen && alive(overview)) {
         // (Unless the user has gone to another window meanwhile.)
         if (late && [0, win32.hwndFromBuffer(overview.getNativeWindowHandle())].includes(win32.foregroundWindow())) focusTarget();
