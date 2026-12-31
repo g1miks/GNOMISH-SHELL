@@ -630,7 +630,7 @@ function veil(h) {
   // Changing the style waits for Explorer: on a worker thread, as above.
   SetWindowLongPtrW.async(h, GWL_EXSTYLE, ex | 0x80000, () => {
     veilBusy.delete(h);
-    if (veilWanted) SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA); else unveil(h); // put back meanwhile
+    if (veilWanted) SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA); else unveilAsync(h); // put back meanwhile
   });
 }
 function unveil(h) {
@@ -639,6 +639,18 @@ function unveil(h) {
     SetWindowLongPtrW(h, GWL_EXSTYLE, Number(GetWindowLongPtrW(h, GWL_EXSTYLE)) & ~0x80000);
     RemovePropW(h, VEIL_PROP);
   }
+}
+
+// The same without waiting for Explorer.
+function unveilAsync(h) {
+  if (isVeiled(h)) SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+  if (!Number(GetPropW(h, VEIL_PROP)) || veilBusy.has(h)) return;
+  veilBusy.add(h);
+  SetWindowLongPtrW.async(h, GWL_EXSTYLE, Number(GetWindowLongPtrW(h, GWL_EXSTYLE)) & ~0x80000, () => {
+    veilBusy.delete(h);
+    RemovePropW(h, VEIL_PROP);
+    if (veilWanted) veil(h); // hidden again meanwhile
+  });
 }
 
 // While a fullscreen app runs: only see to it that no taskbar can be seen (a new one may have come up).
@@ -651,6 +663,7 @@ function veilTaskbar() {
 // (used by the watchdog to notice Explorer bringing the taskbar back). Never blocks (see above).
 function hideTaskbar() {
   let changed = false;
+  shows++;
   veilWanted = true;
   for (const h of trayWindows()) {
     veil(h);
@@ -660,6 +673,23 @@ function hideTaskbar() {
   return changed;
 }
 
+// Put back while the shell goes on running: Explorer took 0.4 s to answer, and everything stood still for as long.
+// -> Promise<boolean>: false when it was hidden again before it was back.
+let shows = 0;
+async function showTaskbarAsync(originalState) {
+  const turn = ++shows, tray = explorerTray();
+  veilWanted = false;
+  for (const h of trayWindows()) { unveilAsync(h); ShowWindowAsync(h, SW_SHOW); }
+  if (tray && originalState !== null && originalState !== undefined) {
+    autoHideBusy = true; // not asked for in between
+    await new Promise((r) => SHAppBarMessage.async(ABM_SETSTATE, taskbarData(tray, originalState), r));
+    autoHideBusy = false;
+  }
+  if (turn === shows) return true;
+  if (veilWanted) ensureAutoHide(true);
+  return false;
+}
+// Waits until all of it is done: for a shell that is about to end.
 function showTaskbar(originalState) {
   if (originalState !== null && originalState !== undefined) setTaskbarState(originalState);
   veilWanted = false;
@@ -1304,6 +1334,7 @@ module.exports = {
   hideTaskbar,
   veilTaskbar,
   showTaskbar,
+  showTaskbarAsync,
   lockWorkStation: () => LockWorkStation(),
   hwndFromBuffer,
   disableDwmTransitions,

@@ -2037,14 +2037,15 @@ function applyTaskbar(hide) {
     restoreTaskbar();
   }
 }
-function restoreTaskbar() {
+// ending: the shell quits, so everything must be back before this returns.
+function restoreTaskbar(ending) {
   endTrayPeek();
   clearInterval(taskbarWatch);
   taskbarWatch = null;
+  const back = () => { settings.taskbarOriginalState = null; saveSettings(); };
   if (taskbarHidden || settings.taskbarOriginalState !== null) {
-    win32.showTaskbar(settings.taskbarOriginalState);
-    settings.taskbarOriginalState = null;
-    saveSettings();
+    // The original state is forgotten only once it is back: the guardian needs it if the shell dies before.
+    if (ending) { win32.showTaskbar(settings.taskbarOriginalState); back(); } else win32.showTaskbarAsync(settings.taskbarOriginalState).then((done) => { if (done && !quitting) back(); });
   }
   taskbarHidden = false;
 }
@@ -2255,7 +2256,7 @@ function cleanup() {
   watchMedia(false);
   media.stop();
   notifications.stop();
-  restoreTaskbar();
+  restoreTaskbar(true);
   applyHoverFocus(); // quitting: back to the system's own setting
   settings.running = false;
   saveSettings();
