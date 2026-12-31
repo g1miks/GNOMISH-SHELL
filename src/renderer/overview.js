@@ -61,11 +61,18 @@ function pumpIcons() {
       iconActive--;
       iconCache.set(key, url);
       iconWaits.delete(key);
-      if (url) document.querySelectorAll('[data-icon-key]').forEach((el) => { if (el.dataset.iconKey === key) setIconImg(el, url); });
+      if (url) document.querySelectorAll('[data-icon-key]').forEach((el) => { if (el.dataset.iconKey === key) { setIconImg(el, url); if (state.open) comeIn(el.firstChild, 'none', 200); } });
       resolve(url);
       pumpIcons();
     });
   }
+}
+// Something comes into sight, once. Not a CSS animation: those start over each time the page wakes from its sleep (see
+// sleepSoon), and with the app list seen once, a hundred of them ran unseen in every opening of the overview.
+const EASE_OUT = 'cubic-bezier(0.2, 0.9, 0.3, 1)'; // theme.css: --ease-out
+function comeIn(el, from, duration, delay = 0) {
+  if (reduceMotion.matches) return null;
+  return el.animate({ opacity: [0, 1], transform: [from, 'none'] }, { duration, delay, easing: EASE_OUT, fill: 'backwards' });
 }
 function setIconImg(el, url) {
   el.textContent = '';
@@ -1011,7 +1018,12 @@ function renderGrid() {
     p.style.setProperty('--app-icon', size.icon + 'px');
     p.style.gridTemplateColumns = `repeat(${cols}, var(--cell-w))`;
     p.style.gridTemplateRows = `repeat(${rows}, var(--cell-h))`;
-    list.forEach((a, i) => { const b = appButton(a, px); b.style.setProperty('--i', i); p.appendChild(b); });
+    for (let i = 0; i < list.length; i += cols) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.append(...list.slice(i, i + cols).map((a) => appButton(a, px)));
+      p.appendChild(row);
+    }
     pages.appendChild(p);
   }
   const dots = $('#dots');
@@ -1032,14 +1044,16 @@ function goPage(i) {
   farewellSoon(400);
 }
 
-// Icons of the visible page rise in one after another (restarted on each entry into the grid).
+// The rows of the visible page rise one after another. Rows, not icons: each thing that moves is a layer of its own, and
+// 32 of them took two thirds of all the work of showing the list.
+let rising = [];
 function animateGridPage() {
+  for (const a of rising) a.cancel();
   const page = $('#pages').children[state.page];
-  if (!page) return;
-  page.classList.remove('enter');
-  void page.offsetWidth;
-  page.classList.add('enter');
+  rising = page ? [...page.children].map((row, i) => comeIn(row, 'translateY(30px)', 420, i * 45)).filter(Boolean) : [];
 }
+// The icons of a page, in their order.
+const appsOn = (page) => (page ? [...page.querySelectorAll('.app')] : []);
 
 let wheelLock = 0;
 addEventListener('wheel', (e) => {
@@ -1074,8 +1088,8 @@ function runSearch(raw) {
   let n = 0;
   state.results.forEach((a) => {
     const b = appButton(a);
-    if (!before.has(a.id)) { b.classList.add('enter'); b.style.setProperty('--i', n++); }
     list.appendChild(b);
+    if (!before.has(a.id)) comeIn(b, 'translateY(10px) scale(0.92)', 300, 30 * n++);
   });
   prevResultIds = state.results.map((a) => a.id);
   $('#results').classList.toggle('empty', !state.results.length);
@@ -1089,7 +1103,7 @@ $('#search-icon').innerHTML = ICONS.search;
 // ================================================================ keyboard selection
 function selectable() {
   if (state.mode === 'search') return [...$('#results-list').children];
-  if (state.mode === 'apps') return [...($('#pages').children[state.page]?.children || [])];
+  if (state.mode === 'apps') return appsOn($('#pages').children[state.page]);
   return orderedWindows().map((w) => $('#windows').querySelector(`.win[data-hwnd="${w.hwnd}"]`)).filter(Boolean);
 }
 function renderSelection() {
@@ -1196,7 +1210,7 @@ function markRemoving(el, on) {
   if (l) l.textContent = on ? tr('uninstalling') : (byId.get(el.dataset.id) || { name: l.textContent }).name;
 }
 const iconsOf = (id) => [...document.querySelectorAll('.app')].filter((el) => el.dataset.id === id).concat([...$('#dash-apps').children].filter((el) => el.dataset.key === id));
-const inSight = (el) => el.closest('#dash') || (state.mode === 'search' ? el.closest('#results-list') : state.mode === 'apps' && el.parentElement === $('#pages').children[state.page]);
+const inSight = (el) => el.closest('#dash') || (state.mode === 'search' ? el.closest('#results-list') : state.mode === 'apps' && el.closest('.page') === $('#pages').children[state.page]);
 api.on('apps:removing', ({ id, on }) => {
   if (on) removing.add(id); else removing.delete(id);
   iconsOf(id).forEach((el) => markRemoving(el, on));
@@ -1236,7 +1250,7 @@ async function goodbye(id, els) {
 // Takes one app out of the page as it stands, and the others close the gap: nothing else is drawn anew.
 function dropApp(id) {
   const keyOf = (el) => el.dataset.key || el.dataset.id;
-  const shown = () => [...(state.mode === 'search' ? $('#results-list').children : state.mode === 'apps' ? $('#pages').children[state.page]?.children || [] : [])];
+  const shown = () => (state.mode === 'windows' ? [] : selectable());
   const animate = state.open && !reduceMotion.matches;
   const placesOf = (els) => new Map(animate ? els.map((el) => [keyOf(el), el.getBoundingClientRect()]) : []);
   const before = placesOf(shown()), dashBefore = placesOf([...$('#dash-apps').children]);
@@ -1249,10 +1263,12 @@ function dropApp(id) {
   if (app && app.exe && byExe.get(app.exe.toLowerCase()) === app) byExe.delete(app.exe.toLowerCase());
   matchers.clear();
   const pages = [...$('#pages').children];
-  let p = pages.findIndex((page) => [...page.children].some((el) => el.dataset.id === id));
+  const rows = [...$('#pages').querySelectorAll('.row')];
+  let r = rows.findIndex((row) => [...row.children].some((el) => el.dataset.id === id));
   iconsOf(id).forEach((el) => el.remove());
-  if (p >= 0) {
-    for (; p < pages.length - 1; p++) pages[p].appendChild(pages[p + 1].firstElementChild); // the first of the next page moves up
+  if (r >= 0) {
+    for (; r < rows.length - 1; r++) rows[r].appendChild(rows[r + 1].firstElementChild); // the first of the next row moves up
+    if (!rows.at(-1).children.length) rows.at(-1).remove();
     state.pages = [];
     for (let i = 0; i < state.catalog.length; i += state.per) state.pages.push(state.catalog.slice(i, i + state.per));
     if (pages.length > 1 && state.pages.length < pages.length) {
@@ -1708,6 +1724,7 @@ function sleepSoon() { // after the closing animation
     else { wpVideo.pause(); clearTimeout(wpParkTimer); wpParkTimer = setTimeout(parkVideo, PARK_AFTER_MS); }
     dropShot(true);
     asleepSince = performance.now();
+    $('#results-list').textContent = ''; // the next opening begins without them
     document.documentElement.classList.add('asleep');
   }, 700);
 }

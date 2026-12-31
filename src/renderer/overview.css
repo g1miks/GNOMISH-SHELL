@@ -212,7 +212,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
   flex: none; width: 100vw; height: 100%;
   display: grid; justify-content: center; align-content: center;
 }
-.page.enter .app { animation: appIn 420ms var(--ease-out) backwards; animation-delay: min(calc(var(--i) * 12ms), 360ms); }
+.row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; } /* what rises as one: animateGridPage */
 .app {
   width: var(--cell-w); height: var(--cell-h);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
@@ -224,7 +224,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
 .app .ic { width: var(--app-icon); height: var(--app-icon); display: grid; place-items: center; transition: transform 200ms var(--ease-out); }
 .app:hover .ic, .app.selected .ic { transform: scale(1.07); }
 .app:active .ic { transform: scale(0.94); transition-duration: 80ms; }
-.app .ic img { width: var(--app-icon); height: var(--app-icon); object-fit: contain; animation: fadeIn 200ms var(--ease); }
+.app .ic img { width: var(--app-icon); height: var(--app-icon); object-fit: contain; }
 .app .ic .fallback { width: calc(var(--app-icon) - 8px); height: calc(var(--app-icon) - 8px); border-radius: 16px; background: linear-gradient(#5b5b63, #43434a); display: grid; place-items: center; color: rgba(255, 255, 255, 0.85); font-size: 28px; font-weight: 700; }
 .app .label {
   font-size: 13px; text-align: center; line-height: 1.25; max-width: 100%;
@@ -265,7 +265,6 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
 .results-head { font-weight: 700; color: var(--fg-dim); padding: 2px 6px 8px; font-size: 13px; }
 #results-list { display: flex; flex-wrap: wrap; gap: 4px; }
 #results-list .app { --cell-w: 136px; --cell-h: 142px; }
-#results-list .app.enter { animation: resultIn 300ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 30ms); }
 #no-results { display: none; margin-top: 40px; font-size: 18px; color: var(--fg-dim); font-weight: 700; animation: fadeIn 200ms var(--ease); }
 #results.empty .results-card { display: none; }
 #results.empty #no-results { display: block; }
@@ -390,8 +389,6 @@ body.closing { pointer-events: none; } /* no hover flashes or stray clicks while
 body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid, body.closing #results { transition-duration: 160ms; }
 
 @keyframes fadeIn { from { opacity: 0; } }
-@keyframes appIn { from { opacity: 0; transform: translateY(26px) scale(0.86); } }
-@keyframes resultIn { from { opacity: 0; transform: translateY(10px) scale(0.92); } }
 @keyframes dashIn { from { opacity: 0; transform: scale(0.4); } 60% { transform: scale(1.08); } }
 @keyframes menuIn { from { opacity: 0; transform: scale(0.88); } }
 @keyframes shiver { from { transform: translateX(-1px) rotate(-1.6deg); } to { transform: translateX(1px) rotate(1.6deg); } }
