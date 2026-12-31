@@ -1309,9 +1309,9 @@ function sizeWallpaperCanvas() {
 // Graphics Capture, through getDisplayMedia; main.js hands out only that window) into the same
 // <video>, and the primary monitor's part of it is drawn like a video frame. It is the wallpaper
 // exactly as on the desktop, behind every window. The capture draws the mouse pointer in and cannot
-// be told not to, so the area around the pointer keeps the canvas's earlier picture: the pointer is
-// in the overview (over the card) at that moment, and the picture under it was taken while it was
-// somewhere else.
+// be told not to, so the area around the pointer keeps the canvas's earlier picture, taken while the
+// pointer was somewhere else. ("cursor: 'never'" is accepted and does nothing, Electron 45.) So the page has to
+// know where the pointer is, also while it is not over this window but over the bar or the quick settings.
 let wpLive = false;
 let liveStream = null;
 let liveStarting = null;
@@ -1319,12 +1319,25 @@ let liveSeed = false; // started only to put a first picture on the canvas, at l
 let liveGeom = null;
 let canvasHasPicture = false;
 let monitorAt = { x: 0, y: 0 }; // top-left corner of the overview's monitor, screen DIPs
-const cursorTrail = []; // { x, y, t }: pointer in screen DIPs
-function noteCursor(x, y) {
-  cursorTrail.push({ x, y, t: performance.now() });
-  if (cursorTrail.length > 16) cursorTrail.shift();
+const TRAIL_MS = 300; // a frame may be this much older than what is known of the pointer
+const cursorTrail = []; // { x, y, t, by }: pointer in screen DIPs, since when it was there, how far off it may have been meanwhile
+function noteCursor(x, y, by = 0) {
+  cursorTrail.push({ x, y, t: performance.now(), by });
+  trimTrail();
 }
-document.addEventListener('mousemove', (e) => noteCursor(e.screenX, e.screenY), { passive: true });
+// Asked for once a frame only: a quick hand may have been further out in between, and back.
+function askedCursor({ x, y }) {
+  const last = cursorTrail[cursorTrail.length - 1];
+  noteCursor(x, y, last ? Math.min(250, Math.hypot(x - last.x, y - last.y) / 2) : 0);
+}
+// The point before the last TRAIL_MS stays: that is where the pointer was when they began.
+function trimTrail() {
+  const since = performance.now() - TRAIL_MS;
+  while (cursorTrail.length > 1 && cursorTrail[1].t < since) cursorTrail.shift();
+}
+let pointerHere = false; // over this window: its moves come to the page
+document.addEventListener('mousemove', (e) => { pointerHere = true; noteCursor(e.screenX, e.screenY); }, { passive: true });
+document.documentElement.addEventListener('mouseleave', () => { pointerHere = false; });
 const cursorPatch = document.createElement('canvas');
 const cursorPatchCtx = cursorPatch.getContext('2d');
 
@@ -1335,6 +1348,7 @@ function startLive(seed = false) {
     const g = await api.wallpaperGeometry();
     if (!g || !wpLive) return;
     liveGeom = g;
+    pointerHere = false; // until it moves
     noteCursor(g.cursor.x, g.cursor.y);
     // Full size (it spans every monitor; the default would shrink it to 1920 wide in all).
     const s = await navigator.mediaDevices.getDisplayMedia({ audio: false, video: {
@@ -1353,37 +1367,47 @@ function stopLive() {
 }
 // Canvas pixels of the area around the pointer's recent positions (the frame may lag behind it).
 function cursorBox(s) {
-  const now = performance.now();
-  let pts = cursorTrail.filter((p) => now - p.t < 300);
-  if (!pts.length && cursorTrail.length) pts = [cursorTrail[cursorTrail.length - 1]];
+  trimTrail();
+  const pts = cursorTrail;
   if (!pts.length) return null;
   const ox = screenX - monitorAt.x, oy = screenY - monitorAt.y;
-  const xs = pts.map((p) => (p.x - monitorAt.x - ox) * s), ys = pts.map((p) => (p.y - monitorAt.y - oy) * s);
-  const x = Math.max(0, Math.floor(Math.min(...xs) - 16 * s)), y = Math.max(0, Math.floor(Math.min(...ys) - 16 * s));
-  const r = Math.min(wpCanvas.width, Math.ceil(Math.max(...xs) + 56 * s)), b = Math.min(wpCanvas.height, Math.ceil(Math.max(...ys) + 56 * s));
+  const X = (p, more) => (p.x - monitorAt.x - ox + more) * s, Y = (p, more) => (p.y - monitorAt.y - oy + more) * s;
+  const x = Math.max(0, Math.floor(Math.min(...pts.map((p) => X(p, -16 - p.by))))), y = Math.max(0, Math.floor(Math.min(...pts.map((p) => Y(p, -16 - p.by)))));
+  const r = Math.min(wpCanvas.width, Math.ceil(Math.max(...pts.map((p) => X(p, 56 + p.by))))), b = Math.min(wpCanvas.height, Math.ceil(Math.max(...pts.map((p) => Y(p, 56 + p.by)))));
   return r > x && b > y ? { x, y, w: r - x, h: b - y } : null;
 }
-const smudge = document.createElement('canvas');
-smudge.width = smudge.height = 4;
-const smudgeCtx = smudge.getContext('2d');
-function smudgeCursor(box) {
-  if (!box) return;
-  const m = Math.max(box.w, box.h) / 2;
-  const x = Math.max(0, box.x - m), y = Math.max(0, box.y - m);
-  const w = Math.min(wpCanvas.width, box.x + box.w + m) - x, h = Math.min(wpCanvas.height, box.y + box.h + m) - y;
-  if (w <= 0 || h <= 0) return;
-  smudgeCtx.clearRect(0, 0, 4, 4);
-  smudgeCtx.drawImage(wpCanvas, x, y, w, h, 0, 0, 4, 4);
-  wpCtx.imageSmoothingQuality = 'high';
-  // Stretched back over the whole surrounding area, then only the box is kept from it: the 4x4
-  // copy's centre is what lies under the box, its edges blend into what is around.
-  wpCtx.save();
-  wpCtx.beginPath();
-  wpCtx.rect(box.x, box.y, box.w, box.h);
-  wpCtx.clip();
-  wpCtx.drawImage(smudge, 0, 0, 4, 4, x, y, w, h);
-  wpCtx.restore();
+// Paints the pointer over with what lies left and right of it, mirrored, the one fading into the other; its upper
+// and lower edges fade into the picture.
+function paintOver({ x, y, w, h }) {
+  const c = cursorPatchCtx;
+  cursorPatch.width = w; cursorPatch.height = h; // (cleared)
+  const left = Math.min(w, x), right = Math.min(w, wpCanvas.width - x - w); // how much there is
+  if (left < 1 && right < 1) return;
+  const mirrored = (from, width) => {
+    c.setTransform(-1, 0, 0, 1, w, 0);
+    c.drawImage(wpCanvas, from, y, width, h, 0, 0, w, h);
+    c.resetTransform();
+  };
+  const fade = (x1, y1, ...stops) => {
+    const g = c.createLinearGradient(0, 0, x1, y1);
+    for (const [at, alpha] of stops) g.addColorStop(at, `rgba(0, 0, 0, ${alpha})`);
+    c.globalCompositeOperation = 'destination-in';
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  };
+  if (left >= 1) mirrored(x - left, left);
+  if (right >= 1) {
+    if (left >= 1) fade(w, 0, [0, 1], [1, 0]);
+    c.globalCompositeOperation = 'destination-over';
+    mirrored(x + w, right);
+  }
+  const edge = Math.min(0.5, 12 / h);
+  fade(0, h, [0, y > 0 ? 0 : 1], [edge, 1], [1 - edge, 1], [1, y + h < wpCanvas.height ? 0 : 1]);
+  c.globalCompositeOperation = 'source-over';
+  wpCtx.drawImage(cursorPatch, x, y);
 }
+const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+let paintedOver = null; // the part of the canvas that is no real picture yet
 function drawLiveFrame() {
   const g = liveGeom;
   const vw = wpVideo.videoWidth;
@@ -1391,18 +1415,23 @@ function drawLiveFrame() {
   const k = vw / g.host.width; // capture pixels per physical pixel
   const s = wpCanvas.width / innerWidth;
   const ox = screenX - monitorAt.x, oy = screenY - monitorAt.y;
-  const box = canvasHasPicture ? cursorBox(s) : null;
-  if (box) {
+  const box = cursorBox(s);
+  const keep = box && canvasHasPicture;
+  if (keep) {
     cursorPatch.width = box.w; cursorPatch.height = box.h;
     cursorPatchCtx.drawImage(wpCanvas, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
   }
   wpCtx.drawImage(wpVideo,
     (g.monitor.left - g.host.left) * k, (g.monitor.top - g.host.top) * k, g.monitor.width * k, g.monitor.height * k,
     -ox * s, -oy * s, screen.width * s, screen.height * s);
-  if (box) wpCtx.drawImage(cursorPatch, box.x, box.y);
-  // A first frame has nothing earlier to cover the pointer with: its area is filled with the colours
-  // around it instead (a tiny copy of the surroundings, stretched back), until the pointer moves away.
-  else smudgeCursor(cursorBox(s));
+  if (keep) {
+    wpCtx.drawImage(cursorPatch, box.x, box.y);
+    if (paintedOver && apart(paintedOver, box)) paintedOver = null;
+  } else {
+    // A first frame has nothing earlier to cover the pointer with. It stays painted over until the pointer moves away.
+    if (box) paintOver(box);
+    paintedOver = box;
+  }
   canvasHasPicture = true;
   wallpaperArrived();
 }
@@ -1456,13 +1485,22 @@ function layoutStill() {
 // A copy per video frame (30 a second), not per screen refresh. Paused video: no callbacks, the
 // last frame just stays.
 let wpFrameHandle = 0;
-function wpFrame() {
+let asking = false;
+async function wpFrame() {
+  wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
+  if (wpLive && !pointerHere) {
+    if (asking) return; // the main process is busy: the picture waits, rather than show the pointer
+    const stream = liveStream;
+    asking = true;
+    try { askedCursor(await api.pointer()); } catch { return; } finally { asking = false; }
+    if (stream !== liveStream) return;
+  }
   drawWallpaperFrame();
   shareFrame();
-  if (wpLive && liveSeed && !state.open && canvasHasPicture) { wpFrameHandle = 0; stopLive(); return; }
-  wpFrameHandle = wpVideo.requestVideoFrameCallback(wpFrame);
+  // One picture will do, or a few until the pointer has moved off it (sleepSoon ends that).
+  if (wpLive && liveSeed && !state.open && canvasHasPicture && !paintedOver) stopLive();
 }
-wpVideo.addEventListener('loadeddata', () => { sizeWallpaperCanvas(); drawWallpaperFrame(); });
+wpVideo.addEventListener('loadeddata', () => { sizeWallpaperCanvas(); if (!wpLive) drawWallpaperFrame(); });
 wpVideo.addEventListener('error', () => { if (nextStill) { wpCanvas.classList.remove('ready'); setStill(nextStill); } }); // a format that cannot be played
 wpVideo.addEventListener('playing', () => {
   if (wpFrameHandle) wpVideo.cancelVideoFrameCallback(wpFrameHandle);

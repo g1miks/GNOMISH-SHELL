@@ -1870,6 +1870,8 @@ ipcMain.handle('wallpaper:geometry', () => {
   return host && { host, monitor: { left: m.left, top: m.top, width: m.right - m.left, height: m.bottom - m.top }, cursor: screen.getCursorScreenPoint() };
 });
 
+ipcMain.handle('pointer:at', () => screen.getCursorScreenPoint());
+
 ipcMain.handle('popover:open', (e, kind, anchorX) => {
   const bar = barOf(e.sender);
   if (kind === 'quick') darkStyle = win32.darkMode();

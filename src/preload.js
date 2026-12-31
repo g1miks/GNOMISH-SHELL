@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   setFavorites: invoke('favorites:set'),
   wallpaper: invoke('wallpaper:get'),
   wallpaperGeometry: invoke('wallpaper:geometry'),
+  pointer: invoke('pointer:at'),
   openPopover: invoke('popover:open'),
   closePopover: invoke('popover:close'),
   resizePopover: invoke('popover:resize'),
