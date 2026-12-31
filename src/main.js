@@ -587,6 +587,7 @@ if (process.env.GNOMISH_FGTRACE) {
 function syncBars() {
   if (quitting || !alive(topbar)) return;
   forgetPlaces();
+  win32.guardWinKey();
   for (const bar of bars.values()) bar.sync();
   syncForeground();
   if (!fgFullscreen) keepBelowBar(win32.foregroundWindow());
@@ -2074,6 +2075,7 @@ function syncSuperHook() {
 async function hookKeys() {
   const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); }, onWinCombo, onSuperDown);
   slog('super key hook: ' + where);
+  win32.guardWinKey();
   if (!where) console.warn('Super key hook unavailable; use Alt+F1');
 }
 let superTapAt = 0, startTakenAt = 0;

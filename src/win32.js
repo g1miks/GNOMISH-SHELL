@@ -104,6 +104,7 @@ const SW_SHOW = 5;
 const SW_RESTORE = 9;
 const SW_SHOWNA = 8;
 const WM_CLOSE = 0x0010;
+const WM_SYSCOMMAND = 0x0112, SC_RESTORE = 0xF120, SC_CLOSE = 0xF060;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
 function windowTitle(hwnd) {
@@ -128,6 +129,33 @@ function processPath(hwnd) {
   } finally {
     CloseHandle(h);
   }
+}
+
+// Does this window belong to a program with more rights (run as administrator)? Windows keeps such a window from
+// the shell: no keys are seen while it is in front, and most messages are refused.
+const TOKEN_QUERY = 8, TOKEN_INTEGRITY_LEVEL = 25;
+const tokens = koffi.load('advapi32.dll');
+const OpenProcessToken = tokens.func('bool __stdcall OpenProcessToken(intptr process, uint32 access, _Out_ intptr *token)');
+const GetTokenInformation = tokens.func('bool __stdcall GetTokenInformation(intptr token, int what, _Out_ void *buf, uint32 len, _Out_ uint32 *need)');
+let ownLevel = 0;
+function integrity(pid) { // 0: cannot be told
+  const p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+  if (!p) return 0;
+  const t = [0], need = [0], buf = Buffer.alloc(64);
+  try {
+    if (!OpenProcessToken(p, TOKEN_QUERY, t)) return Infinity; // not even that is shown to us
+    // The pointer to the SID and its attributes (16 bytes), then the SID itself: 8 bytes and the level.
+    return GetTokenInformation(t[0], TOKEN_INTEGRITY_LEVEL, buf, buf.length, need) ? buf.readUInt32LE(24) : 0;
+  } finally {
+    if (t[0]) CloseHandle(t[0]);
+    CloseHandle(p);
+  }
+}
+function outranksUs(hwnd) {
+  const pid = [0];
+  GetWindowThreadProcessId(hwnd, pid);
+  ownLevel = ownLevel || integrity(process.pid);
+  return !!pid[0] && integrity(pid[0]) > ownLevel;
 }
 
 // Hidden by the shell of Windows: on another virtual desktop (or a Store app put to sleep).
@@ -196,7 +224,9 @@ function listWindows(excludeHwnds = [], everywhere = false) {
 // The last resort is borrowing the foreground thread's input state, which does wait for both programs.
 function forceForeground(hwnd) {
   if (!IsWindow(hwnd)) return false;
-  if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+  // Windows refuses this for a window of a program run as administrator, which then had the focus and stayed
+  // minimized; the command from its own title bar it does pass on.
+  if (IsIconic(hwnd) && !ShowWindowAsync(hwnd, SW_RESTORE)) PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
   if (SetForegroundWindow(hwnd)) return cameForward(hwnd);
   keybd_event(VK_MASK, 0, 0, 0);
   keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
@@ -237,7 +267,7 @@ function windowPid(hwnd) {
 // On screen or minimized, on any desktop: not closed, and not hidden in the tray.
 const isShown = (hwnd) => !!IsWindowVisible(hwnd) && (!isCloaked(hwnd) || isAway(hwnd));
 function closeWindow(hwnd) {
-  return PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  return PostMessageW(hwnd, WM_CLOSE, 0, 0) || PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); // as in forceForeground
 }
 
 function wallpaperPath() {
@@ -349,8 +379,8 @@ let hook = 0;
 let hookCb = null;
 // Shared with the hook's thread: a tap of Win is wanted, Alt+Tab is wanted, the switcher is open, when Win and
 // Esc were last seen (see whyStartOpened), how late Win came (ms), how often the hook was set anew for that,
-// Win was kept from Windows.
-const hookWants = new Int32Array(new SharedArrayBuffer(32));
+// Win was kept from Windows; the hook's own window, and the one whose focus it has while Win is held.
+const hookWants = new Int32Array(new SharedArrayBuffer(40));
 const hookState = () => ({ late: Atomics.load(hookWants, 5), rehooks: Atomics.load(hookWants, 6), kept: Atomics.load(hookWants, 7) === 1 });
 const startOpenedBy = () => whyStartOpened(Date.now(), Atomics.load(hookWants, 3), Atomics.load(hookWants, 4));
 function setHookWants({ tap, altTab }) { Atomics.store(hookWants, 0, tap ? 1 : 0); Atomics.store(hookWants, 1, altTab ? 1 : 0); }
@@ -405,6 +435,25 @@ const PostThreadMessageW = user32.func('bool __stdcall PostThreadMessageW(uint32
 const WM_QUIT = 0x12;
 let hookWorker = null;
 let hookThreadId = 0;
+// The window the user is in: while Win is held over an administrator's window, the hook has the focus in its place.
+function foregroundWindow() {
+  const h = Number(GetForegroundWindow()), holder = Atomics.load(hookWants, 8);
+  return h && (h | 0) === holder ? Atomics.load(hookWants, 9) >>> 0 : h;
+}
+// To be called whenever a window comes to the front, and every now and then: Windows tells of a switch it refused as
+// well, and nothing of one it made while the shell was starting.
+// (In a game run as administrator the focus stays where it is.)
+const WM_APP_GUARD = 0x8003;
+let guardedAt = '';
+const PLAYED_ADMIN = process.env.GNOMISH_DEBUG ? process.env.GNOMISH_ADMIN || '' : ''; // tests: a window class
+function guardWinKey() {
+  const hwnd = foregroundWindow();
+  const at = hookThreadId + ' ' + hwnd;
+  if (!hookThreadId || !hwnd || at === guardedAt) return;
+  guardedAt = at;
+  const over = (PLAYED_ADMIN ? className(hwnd) === PLAYED_ADMIN : outranksUs(hwnd)) && !coversMonitor(hwnd);
+  PostThreadMessageW(hookThreadId, WM_APP_GUARD, over ? 1 : 0, 0);
+}
 // -> Promise<'thread' | 'main' | null>: where the hook ended up.
 function startSuperHook(onSuperTap, onAltTab, onCombo, onSuperDown) {
   return new Promise((resolve) => {
@@ -417,7 +466,7 @@ function startSuperHook(onSuperTap, onAltTab, onCombo, onSuperDown) {
       resolve(installSuperHook(onSuperTap) ? 'main' : null);
     };
     try {
-      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'), { workerData: { flags: hookWants.buffer, noInput: !!process.env.GNOMISH_DEBUG && !!process.env.GNOMISH_NO_INPUT } });
+      hookWorker = new Worker(require('path').join(__dirname, 'keyhook-worker.js'), { workerData: { flags: hookWants.buffer, admin: PLAYED_ADMIN, noInput: !!process.env.GNOMISH_DEBUG && !!process.env.GNOMISH_NO_INPUT } });
     } catch (e) { fallback(e.message); return; }
     const worker = hookWorker;
     worker.on('message', (m) => {
@@ -1261,5 +1310,7 @@ module.exports = {
   flattenWindow,
   makePopupWindow,
   isWindow: (h) => IsWindow(h),
-  foregroundWindow: () => Number(GetForegroundWindow()),
+  foregroundWindow,
+  guardWinKey,
+  outranksUs,
 };
