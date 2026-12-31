@@ -104,6 +104,15 @@ test('keyboard layout: the flag of its country, two letters where there is none'
   assert.match(flag(''), />\?</);
   for (const [k, body] of Object.entries(FLAGS)) assert.doesNotMatch(body, /NaN|undefined/, k);
 });
+test('keyboard layout: the hint styles its flag or letters only as its icon', () => {
+  const { mark } = require('../src/renderer/flags');
+  const read = (f) => require('fs').readFileSync(path.join(__dirname, '../src/renderer', f), 'utf8');
+  const names = new Set(['flag', 'letters'].flatMap((look) => /class="([^"]*)"/.exec(mark('ru-RU', look))[1].split(' ')));
+  const selectors = read('tip.css').replace(/\/\*[^]*?\*\//g, '').match(/[^{}]+(?=\{)/g).flatMap((s) => s.split(',')).map((s) => s.trim());
+  // A name shared with the hint's own parts put their padding around the letters: "R" over "U".
+  for (const s of selectors) for (const n of names) if (new RegExp('\\.' + n + '(?![\\w-])').test(s)) assert.match(s, /^\.tip \.ico /, s);
+  for (const [, part] of read('tip.js').matchAll(/make\('([\w-]+)/g)) assert.ok(!names.has(part), part);
+});
 test('keyboard layout: the language counts, the keyboard only where Windows has no number for it', { skip: process.platform !== 'win32' }, () => {
   const { langId } = require('../src/layout');
   assert.equal(langId(0x04190419), 0x0419);

@@ -23,7 +23,7 @@ html:not([data-tips]) .tip { background: color-mix(in srgb, var(--menu-bg) 87%, 
 .tip.on .in.swap { animation: tipSwap 220ms var(--ease-out); }
 @keyframes tipSwap { from { opacity: 0; transform: translateY(4px); } }
 
-.tip .plain { padding: 7px 12px 8px; font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.tip .line { padding: 7px 12px 8px; font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 
 .tip .rich { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 11px; padding: 10px 14px 11px 11px; min-width: 210px; }
 .tip .ico { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--item-hover); }

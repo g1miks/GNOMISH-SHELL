@@ -53,7 +53,7 @@
     const view = over.tipView;
     const make = (cls, text) => { const d = doc.createElement('div'); d.className = cls; if (text !== undefined) d.textContent = text; return d; };
     const inner = make('in');
-    if (!view) { inner.append(make('plain', title)); return inner; }
+    if (!view) { inner.append(make('line', title)); return inner; }
     const rich = make('rich ' + (view.kind || ''));
     const ico = make('ico'), words = make('words');
     ico.innerHTML = view.icon;
