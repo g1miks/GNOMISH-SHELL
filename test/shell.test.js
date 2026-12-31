@@ -76,6 +76,20 @@ test('no keys taken from programs: after Win+L the password is typed as ever', (
   assert.equal(kept([[WIN, 'down'], [L, 'down'], [E, 'down', 5000], [E, 'up'], [WIN, 'down'], [WIN, 'up']]), 'xx76--xxT 2');
 });
 
+test('a slow job is not started twice, and only the newest wish is done after it', () => {
+  const ran = [], ends = [];
+  const wish = require('../src/latest')((v, done) => { ran.push(v); ends.push(done); });
+  wish('a');
+  wish('b');
+  wish('c');
+  assert.deepEqual(ran, ['a']);
+  ends[0]();
+  assert.deepEqual(ran, ['a', 'c']);
+  ends[1]();
+  assert.deepEqual(ran, ['a', 'c']);
+  wish('d');
+  assert.deepEqual(ran, ['a', 'c', 'd']);
+});
 test('keyboard layout: the flag of its country, two letters where there is none', () => {
   const { FLAGS, region, flag, mark } = require('../src/renderer/flags');
   assert.equal(region('ru-RU'), 'RU');

@@ -2074,17 +2074,17 @@ const hoverPauses = new Set();
 function applyHoverFocus() {
   if (!hoverOriginal) return;
   if (quitting) {
-    if (hoverApplied !== null) win32.setHoverFocus(hoverOriginal.on, hoverOriginal.delay);
+    if (hoverApplied !== null) win32.setHoverFocusNow(hoverOriginal.on, hoverOriginal.delay);
     hoverApplied = null;
     return;
   }
   const want = settings.focusOnHover && hoverPauses.size === 0;
   if (want === hoverApplied) return;
-  health.timed('hover focus', () => {
-    if (want) win32.setHoverFocus(true, HOVER_DELAY_MS);
-    else if (settings.focusOnHover) win32.setHoverFocus(false); // paused
-    else win32.setHoverFocus(hoverOriginal.on, hoverOriginal.delay); // switched off
-  });
+  const slow = (ms) => slog('Windows took ' + ms + 'ms to switch focus on hover');
+  // (The delay every time: a change still waiting can be passed over for a newer one.)
+  if (want) win32.setHoverFocus(true, HOVER_DELAY_MS, slow);
+  else if (settings.focusOnHover) win32.setHoverFocus(false, HOVER_DELAY_MS, slow); // paused
+  else win32.setHoverFocus(hoverOriginal.on, hoverOriginal.delay, slow); // switched off
   hoverApplied = want;
 }
 function pauseHoverFocus(reason, paused) {

@@ -1,6 +1,7 @@
 // Thin Win32 layer over koffi: window enumeration, focusing, the top-bar AppBar,
 // the Super-key hook and a few shell helpers. HWNDs are passed around as numbers.
 const koffi = require('koffi');
+const makeLatest = require('./latest');
 
 const user32 = koffi.load('user32.dll');
 const kernel32 = koffi.load('kernel32.dll');
@@ -835,9 +836,23 @@ function getHoverFocus() {
   return { on: !!on[0], delay: delay[0] };
 }
 
-function setHoverFocus(on, delay) {
-  if (delay !== undefined) SpiSetValue(SPI_SETACTIVEWNDTRKTIMEOUT, 0, delay, 0);
-  return SpiSetValue(SPI_SETACTIVEWINDOWTRACKING, 0, on ? 1 : 0, 0);
+// Set on another thread, one change after the other: with a game coming to the front Windows keeps the caller
+// waiting for up to three seconds, and the whole shell stood still with it.
+const hoverFocusJob = makeLatest(({ on, delay, slow }, done) => {
+  const t0 = Date.now();
+  const track = () => SpiSetValue.async(SPI_SETACTIVEWINDOWTRACKING, 0, on ? 1 : 0, 0, () => {
+    const ms = Date.now() - t0;
+    if (slow && ms > 250) slow(ms);
+    done();
+  });
+  if (delay === undefined) track(); else SpiSetValue.async(SPI_SETACTIVEWNDTRKTIMEOUT, 0, delay, 0, track);
+});
+// slow(ms): told when Windows took its time.
+function setHoverFocus(on, delay, slow) { hoverFocusJob({ on, delay, slow }); }
+// At once, for the way out.
+function setHoverFocusNow(on, delay) {
+  SpiSetValue(SPI_SETACTIVEWNDTRKTIMEOUT, 0, delay, 0);
+  SpiSetValue(SPI_SETACTIVEWINDOWTRACKING, 0, on ? 1 : 0, 0);
 }
 
 // ---- Windows' dark mode: read and written in the registry, where Windows itself keeps it.
@@ -1201,6 +1216,7 @@ module.exports = {
   keepBelowBar,
   getHoverFocus,
   setHoverFocus,
+  setHoverFocusNow,
   darkMode,
   setDarkMode,
   isTaskWindow,
