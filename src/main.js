@@ -1582,8 +1582,10 @@ function resumeHoverWhenGone(reason, win, stillClosed) {
 }
 
 // ---------------------------------------------------------------- IPC
+// Programs with a file of their own. (What Steam or the Store starts is started by them, with the rights they have.)
+const canBeAdmin = (a) => !!a.exe && !a.id.startsWith('builtin:') && a.exe.toLowerCase() !== process.execPath.toLowerCase();
 function catalogForRenderer() {
-  return apps.getCatalog().map(({ id, name, exe, aumid }) => ({ id, name, exe, aumid }));
+  return apps.getCatalog().map((a) => ({ id: a.id, name: a.name, exe: a.exe, aumid: a.aumid, admin: canBeAdmin(a) }));
 }
 
 ipcMain.handle('tip:show', (e, on) => barOf(e.sender).showTip(!!on));
@@ -1683,6 +1685,17 @@ ipcMain.handle('apps:launch', async (_e, id) => {
   await hideOverview({ restore: false });
   await apps.launch(a);
 });
+ipcMain.handle('apps:launch-admin', async (_e, id) => {
+  const a = apps.getCatalog().find((x) => x.id === id);
+  if (a && canBeAdmin(a)) slog('as administrator:', await runAsAdmin(a.launch) ? 'started' : 'not started');
+});
+// Windows asks its question while the overview is still in front: asked by a program in the background, it is only a
+// blinking button on the taskbar, which the shell hides. After a "no" the overview is still there. -> started or not
+async function runAsAdmin(file, params = '') {
+  const ok = await win32.shellExecuteAsync(file, params, 'runas', win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+  if (ok) await hideOverview({ restore: false });
+  return ok;
+}
 
 ipcMain.handle('favorites:get', () => favorites);
 ipcMain.handle('favorites:set', (_e, ids) => {
@@ -1961,6 +1974,12 @@ const SYSTEM_TOOLS = {
 };
 async function openSystemTool(name) {
   closePopover({ restore: false });
+  if (name === 'terminal-admin') {
+    const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
+    let there = true;
+    try { fs.lstatSync(wt); } catch { there = false; }
+    return runAsAdmin(there ? wt : 'powershell.exe', there ? `-d "${require('os').homedir()}"` : '');
+  }
   await hideOverview({ restore: false });
   const to = SYSTEM_TOOLS[name];
   let ok = true;
@@ -1970,12 +1989,6 @@ async function openSystemTool(name) {
   else if (name === 'desktop') win32.showDesktop();
   // Windows Terminal comes with Windows 11; without it, PowerShell.
   else if (name === 'terminal') ok = await win32.shellExecuteAsync('wt.exe') || await win32.shellExecuteAsync('powershell.exe');
-  else if (name === 'terminal-admin') {
-    const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
-    let there = true;
-    try { fs.lstatSync(wt); } catch { there = false; }
-    ok = await win32.shellExecuteAsync(there ? wt : 'powershell.exe', there ? `-d "${require('os').homedir()}"` : '', 'runas'); // false as well when the user says no
-  }
   if (!ok) slog('did not open:', name);
   return ok;
 }

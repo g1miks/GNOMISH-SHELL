@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   uninstallApp: invoke('apps:uninstall'),
   appIcon: invoke('apps:icon'),
   launchApp: invoke('apps:launch'),
+  launchAsAdmin: invoke('apps:launch-admin'),
   getFavorites: invoke('favorites:get'),
   setFavorites: invoke('favorites:set'),
   wallpaper: invoke('wallpaper:get'),

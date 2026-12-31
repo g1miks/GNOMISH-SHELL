@@ -1149,6 +1149,7 @@ function appMenu(ev, app, wins, name, icon) {
   for (const w of wins.slice(0, 8)) items.push({ label: w.title.length > 48 ? w.title.slice(0, 47) + '…' : w.title, run: () => api.activateWindow(w.hwnd) });
   if (wins.length) items.push('sep');
   if (app) items.push({ label: tr(wins.length ? 'newWindow' : 'open'), run: () => api.launchApp(app.id) });
+  if (app && app.admin) items.push({ label: tr('openAsAdmin'), run: () => api.launchAsAdmin(app.id) });
   if (app) {
     const fav = state.favorites.includes(app.id);
     items.push({

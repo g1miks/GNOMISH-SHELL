@@ -18,7 +18,7 @@
     // the overview
     typeToSearch: 'Type to search', apps: 'Apps', nothingFound: 'No results', showApps: 'Show apps',
     page: (n) => 'Page ' + n, workspace: (n) => 'Workspace ' + n,
-    open: 'Open', newWindow: 'New window', pin: 'Pin to dock', unpin: 'Unpin from dock', hideApp: 'Hide from the app list',
+    open: 'Open', openAsAdmin: 'Open as administrator', newWindow: 'New window', pin: 'Pin to dock', unpin: 'Unpin from dock', hideApp: 'Hide from the app list',
     uninstall: 'Uninstall…', uninstallAsk: (name) => 'Uninstall ' + name + '?', uninstallOther: (app) => app + ' goes with it.',
     uninstallQuiet: 'It goes at once; to have it back, install it again.', uninstallOpens: 'Its own uninstaller opens and asks the rest.', uninstallDo: 'Uninstall',
     uninstallNone: 'Windows has no uninstaller for it.', uninstalling: 'Removing…', uninstallFailed: (name) => 'Could not uninstall ' + name, uninstallWhy: 'It is still there. Try the list of installed apps in Windows settings',
@@ -82,7 +82,7 @@
 
     typeToSearch: 'Введите для поиска', apps: 'Приложения', nothingFound: 'Ничего не найдено', showApps: 'Показать приложения',
     page: (n) => 'Страница ' + n, workspace: (n) => 'Рабочий стол ' + n,
-    open: 'Открыть', newWindow: 'Новое окно', pin: 'Закрепить на панели', unpin: 'Открепить от панели', hideApp: 'Скрыть из списка приложений',
+    open: 'Открыть', openAsAdmin: 'Открыть от имени администратора', newWindow: 'Новое окно', pin: 'Закрепить на панели', unpin: 'Открепить от панели', hideApp: 'Скрыть из списка приложений',
     uninstall: 'Удалить с устройства…', uninstallAsk: (name) => 'Удалить «' + name + '»?', uninstallOther: (app) => 'Вместе с этим удалится «' + app + '».',
     uninstallQuiet: 'Удалится сразу, вернуть можно новой установкой.', uninstallOpens: 'Откроется программа удаления, дальше спросит она.', uninstallDo: 'Удалить',
     uninstallNone: 'Windows не знает, как это удалить.', uninstalling: 'Удаляется…', uninstallFailed: (name) => 'Не удалось удалить: ' + name, uninstallWhy: 'Приложение осталось. Попробуйте список установленных приложений в параметрах Windows',
