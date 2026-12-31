@@ -13,6 +13,10 @@ let onMic = () => {};
 let onVol = () => {};
 let onLevel = () => {};
 let metering = false;
+// Every step of the level is a frame of the bar, and those are not free: 15 a second look smooth, and beside a
+// game, where nobody looks at the bar, a few will do.
+const METER_MS = 66, METER_CALM_MS = 200;
+let calm = false;
 let vol;                  // undefined: not known yet; null: no device; { on }
 let lookTimer = null;
 let restartIn = 2000;
@@ -39,6 +43,7 @@ function start() {
     setTimeout(() => { if (watching) start(); }, restartIn).unref();
     restartIn = Math.min(restartIn * 2, 10 * 60000);
   });
+  w.postMessage({ every: calm ? METER_CALM_MS : METER_MS });
   w.postMessage({ meter: metering });
   if (watching) w.postMessage({ watch: true });
 }
@@ -67,6 +72,12 @@ function meter(on) {
   metering = on;
   if (worker) worker.postMessage({ meter: on });
 }
+// on: a game or a film has the user's attention.
+function beCalm(on) {
+  if (on === calm) return;
+  calm = on;
+  if (worker) worker.postMessage({ every: calm ? METER_CALM_MS : METER_MS });
+}
 // The shell itself has just changed the volume: the bar follows without waiting for the next look.
 function lookSoon() {
   if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = null; if (worker && watching) worker.postMessage({ look: true }); }, 60);
@@ -80,7 +91,7 @@ function watch(on) {
 function stop() { watching = false; if (worker) worker.postMessage('stop'); }
 
 module.exports = {
-  init, watch, stop, lookSoon, meter,
+  init, watch, stop, lookSoon, meter, beCalm,
   vol: () => vol,
   mic: () => mic,
   micState: () => call('micState'),
