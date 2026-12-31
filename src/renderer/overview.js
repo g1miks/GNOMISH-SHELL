@@ -1776,6 +1776,7 @@ async function frontPicture(token) {
   return f && f.token === token && f.picture ? f : null;
 }
 api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, token, resume, place }) => {
+  document.querySelectorAll('.launch').forEach((el) => el.classList.remove('launch')); // the icon started last time is there again
   state.open = true;
   state.light = !!light; // over a game: no moving previews, no moving wallpaper
   shotWanted = front || 0;

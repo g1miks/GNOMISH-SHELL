@@ -319,7 +319,7 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
 body.mode-apps #show-apps .grid-button { background: rgba(255, 255, 255, 0.3); }
 body.mode-apps #show-apps .grid-button svg.icon { transform: rotate(90deg); }
 
-.launch { animation: launchOut 300ms var(--ease-out) forwards; }
+.app .ic .launch, .dash-item .launch { animation: launchOut 300ms var(--ease-out) forwards; }
 
 #tooltip {
   position: fixed; padding: 6px 12px 7px; border-radius: 12px; background: var(--menu-bg); /* as tip.css */
@@ -367,6 +367,7 @@ body.pre-open .win.minimized, body.closing .win.minimized,
 body.pre-open .win.nopic, body.closing .win.nopic { opacity: 0; }
 body.pre-open .win :is(.appicon, .title, .close), body.closing .win :is(.appicon, .title, .close) { opacity: 0; }
 body.pre-open #app-grid, body.closing #app-grid { opacity: 0; }
+body.pre-open #results, body.closing #results { opacity: 0; transform: translateY(-16px) scale(0.98); }
 /* What fades in is not quite gone before the flight. Of what has opacity 0 Chromium draws nothing until it shows: after
    a pause all of it was drawn in the first frames of the flight, which held it still for 50 ms and more. Like this it
    is drawn while the overview is still being prepared, out of sight. */
@@ -386,7 +387,7 @@ body:not(.settled) .win .frame { box-shadow: none; }
 body:not(.settled) .win .appicon { filter: none; }
 body.closing .win .frame { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease); }
 body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
-body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid { transition-duration: 160ms; }
+body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid, body.closing #results { transition-duration: 160ms; }
 
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes appIn { from { opacity: 0; transform: translateY(26px) scale(0.86); } }
