@@ -406,7 +406,7 @@ const WM_QUIT = 0x12;
 let hookWorker = null;
 let hookThreadId = 0;
 // -> Promise<'thread' | 'main' | null>: where the hook ended up.
-function startSuperHook(onSuperTap, onAltTab, onCombo) {
+function startSuperHook(onSuperTap, onAltTab, onCombo, onSuperDown) {
   return new Promise((resolve) => {
     let settled = false;
     const fallback = (why) => {
@@ -422,6 +422,7 @@ function startSuperHook(onSuperTap, onAltTab, onCombo) {
     const worker = hookWorker;
     worker.on('message', (m) => {
       if (m === 'tap') { if (worker === hookWorker) onSuperTap(); return; }
+      if (m === 'down') { if (worker === hookWorker) onSuperDown(); return; }
       if (m && m.combo) { if (worker === hookWorker) onCombo(m.combo); return; }
       if (m && m.alttab) { if (worker === hookWorker) onAltTab(m.alttab); return; }
       if (m && typeof m === 'object' && 'ready' in m) {
@@ -958,6 +959,9 @@ const GetDIBits = gdi32.func('int __stdcall GetDIBits(intptr dc, intptr bm, uint
 const SetStretchBltMode = gdi32.func('int __stdcall SetStretchBltMode(intptr dc, int mode)');
 const SetBrushOrgEx = gdi32.func('bool __stdcall SetBrushOrgEx(intptr dc, int x, int y, void *old)');
 const StretchBlt = gdi32.func('bool __stdcall StretchBlt(intptr dst, int xd, int yd, int wd, int hd, intptr src, int xs, int ys, int ws, int hs, uint32 rop)');
+const CreateDIBSection = gdi32.func('intptr __stdcall CreateDIBSection(intptr dc, void *bmi, uint32 usage, _Out_ void **bits, intptr section, uint32 offset)');
+const GdiFlush = gdi32.func('bool __stdcall GdiFlush()');
+const RtlMoveMemory = kernel32.func('void __stdcall RtlMoveMemory(void *dst, void *src, size_t n)');
 const BitBlt = gdi32.func('bool __stdcall BitBlt(intptr dst, int xd, int yd, int w, int h, intptr src, int xs, int ys, uint32 rop)');
 const PW_RENDERFULLCONTENT = 2;
 const HALFTONE = 4, SRCCOPY = 0x00cc0020;
@@ -971,14 +975,15 @@ function dibHeader(w, h) { // 32-bit top-down
 
 // GDI leaves the alpha byte at 0: make the picture opaque (one pass over 32-bit words), and say
 // whether it holds anything but black (a handful of sample points: apps that do not draw for
-// PrintWindow give an all-black picture).
-function finishBitmap(px) {
+// PrintWindow give an all-black picture). redFirst: as a canvas wants it (Windows puts blue first), in the same pass.
+function finishBitmap(px, redFirst = false) {
   const u = new Uint32Array(px.buffer, px.byteOffset, px.length >> 2);
   const n = u.length;
   let lit = 0;
   const step = Math.max(1, Math.floor(n / 600));
   for (let i = 0; i < n; i += step) if (u[i] & 0x00f0f0f0) lit++;
-  for (let i = 0; i < n; i++) u[i] |= 0xff000000;
+  if (redFirst) for (let i = 0; i < n; i++) { const v = u[i]; u[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff); }
+  else for (let i = 0; i < n; i++) u[i] |= 0xff000000;
   finishBitmap.lastLit = lit; // for diagnostics
   return lit >= 4;
 }
@@ -1054,8 +1059,8 @@ function captureWindow(hwnd, maxWidth = 0) {
 // shrunk to maxWidth. For the window in front, just before the overview opens over it: the picture
 // then matches the screen exactly, so the first frame of the opening shows no jump — and it works
 // for games and video, which PrintWindow often draws black or out of date. Only right for a window
-// nothing covers. Returns like captureWindow, or null.
-function captureScreenOf(hwnd, maxWidth = 0) {
+// nothing covers. Returns like captureWindow (redFirst: see finishBitmap), or null.
+function captureScreenOf(hwnd, maxWidth = 0, redFirst = false) {
   if (!IsWindow(hwnd) || IsIconic(hwnd)) return null;
   const fr = {};
   if (DwmGetWindowRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, fr, koffi.sizeof(RECT)) !== 0 && !GetWindowRect(hwnd, fr)) return null;
@@ -1065,7 +1070,10 @@ function captureScreenOf(hwnd, maxWidth = 0) {
   const th = tw === cw ? ch : Math.max(1, Math.round(ch * tw / cw));
   const screenDC = GetDC(0);
   const mem = CreateCompatibleDC(screenDC);
-  const bmp = CreateCompatibleBitmap(screenDC, tw, th);
+  // Drawn straight into memory of our own: into an ordinary bitmap it would have to be fetched from there once more.
+  const bits = [null];
+  const bmp = CreateDIBSection(screenDC, dibHeader(tw, th), 0, bits, 0, 0);
+  if (!bmp) { DeleteDC(mem); ReleaseDC(0, screenDC); return null; }
   const old = SelectObject(mem, bmp);
   try {
     if (tw !== cw) { SetStretchBltMode(mem, HALFTONE); SetBrushOrgEx(mem, 0, 0, null); }
@@ -1073,9 +1081,10 @@ function captureScreenOf(hwnd, maxWidth = 0) {
       : StretchBlt(mem, 0, 0, tw, th, screenDC, fr.left, fr.top, cw, ch, SRCCOPY);
     SelectObject(mem, old);
     if (!ok) return null;
-    const px = Buffer.alloc(tw * th * 4);
-    if (!GetDIBits(screenDC, bmp, 0, th, px, dibHeader(tw, th), 0)) return null;
-    if (!finishBitmap(px)) return null;
+    GdiFlush();
+    const px = Buffer.allocUnsafeSlow(tw * th * 4);
+    RtlMoveMemory(px, bits[0], px.length);
+    if (!finishBitmap(px, redFirst)) return null;
     return { data: px, width: tw, height: th };
   } finally {
     DeleteObject(bmp);

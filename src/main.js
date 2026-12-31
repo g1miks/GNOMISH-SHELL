@@ -25,6 +25,7 @@ const corner = require('./corner');
 const livePreviews = require('./live-previews');
 const makeSwitcher = require('./switcher');
 const makeDesktops = require('./desktops');
+const loadedAt = Date.now();
 
 const BAR_H = 32;
 const APPBAR_MSG = 0x8001; // WM_APP + 1
@@ -948,7 +949,7 @@ function startCaptureWorker() {
     capPending.delete(m.id);
     clearTimeout(p.timer);
     const data = m.data ? Buffer.from(m.data.buffer, m.data.byteOffset, m.data.byteLength) : null;
-    p.resolve(data || m.sent ? { hwnd: m.hwnd, width: m.width, height: m.height, sent: !!m.sent, data } : null);
+    p.resolve(data || m.sent ? { hwnd: m.hwnd, width: m.width, height: m.height, sent: !!m.sent, times: m.times, data } : null);
   });
   w.on('exit', () => {
     if (capWorker === w) capWorker = null;
@@ -1114,6 +1115,26 @@ function rendererReady(ms = 250) {
 // was overtaken by a close — or a close timer overtaken by a reopen — does nothing.
 let overviewGen = 0;
 let frontSeq = 0; // numbers the pictures of the window in front
+// The window in front opens the flight at full size, over itself: its picture is cut out of the screen (the overview
+// is not up yet), so the first frame is exactly what was on screen — no older picture, no gray placeholder over a
+// game. Full size: it is shown full size first (a small picture stretched over the screen was a blur). The usual
+// one, scaled to the preview, replaces it once the flight has landed.
+// Over a game the page does without what costs the graphics card most (see `light` there), and the game itself is
+// not asked to draw its preview (many never answer): it is made from this picture.
+// -> null when there is no such window, or the overview (still closing) or a menu lies over it
+function shootFront() {
+  const hwnd = win32.foregroundWindow();
+  if (!hwnd || overview.isVisible() || popoverKind !== null || ownHwnds().includes(hwnd)) return null;
+  const game = win32.looksLikeGame(hwnd), seq = ++frontSeq;
+  return { hwnd, game, seq, at: Date.now(), shot: captureWindowAsync(hwnd, 0, 400, true, { front: seq, keep: game || !thumbCache.has(hwnd) }) };
+}
+// The copy waits for the graphics card, longest of all that an opening waits for: it is begun when Win goes down, a
+// tenth of a second before the tap is over. For Win+<key> it is made for nothing.
+let earlyFront = null;
+const EARLY_MS = 350; // Win held for longer: the picture is too old
+function onSuperDown() {
+  if (!quitting && restCreated && !overviewOpen && alive(overview)) earlyFront = shootFront();
+}
 let overviewHideTimer = null;
 
 // Debug only: how long the main thread was blocked (timer drift) over the next `ms`.
@@ -1145,18 +1166,12 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   if (moved && overview.isVisible()) overview.hide();
   overviewBarId = bar.id;
   if (popoverKind === null && !overview.isVisible()) rememberFocus();
-  // The window in front opens the flight at full size, over itself: its picture is cut out of the
-  // screen now (the overview is not up yet), so the first frame is exactly what was on screen — no
-  // older picture, no gray placeholder over a game. Taken while the window list is collected.
   const fg = win32.foregroundWindow();
-  // Full size: it is shown full size first (a small picture stretched over the screen was a blur).
-  // The usual one, scaled to the preview, replaces it once the flight has landed.
-  const overOther = fg && !overview.isVisible() && popoverKind === null && !ownHwnds().includes(fg);
-  // Over a game the page does without what costs the graphics card most (see `light` there), and the game itself is
-  // not asked to draw its preview (many never answer): it is made from this picture.
-  const game = !!overOther && win32.looksLikeGame(fg);
+  const early = earlyFront;
+  earlyFront = null;
+  const shot = early && early.hwnd === fg && T0 - early.at < EARLY_MS && !overview.isVisible() && popoverKind === null ? early : shootFront();
+  const game = !!shot && shot.game;
   if (!overview.isVisible()) overviewLight = game; // (else turned around while closing: as it was)
-  const fgShot = overOther ? captureWindowAsync(fg, 0, 400, true, { front: ++frontSeq, keep: game || !thumbCache.has(fg) }) : null;
   overviewOpen = true;
   pauseHoverFocus('overview', true);
   closePopover({ restore: false });
@@ -1171,7 +1186,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   const desks = desksForPage();
   if (gen !== overviewGen) return;
   const tWindows = Date.now() - T0;
-  const front = !!fgShot && windows.some((w) => w.hwnd === fg && !w.minimized);
+  const front = !!shot && windows.some((w) => w.hwnd === fg && !w.minimized);
   if (!front || !rawShot || rawShot.hwnd !== fg) keepRawShot(); // else it is needed only if that picture fails
   const there = new Set(windows.map((w) => w.hwnd));
   // Per-window bookkeeping of windows that are gone does not pile up.
@@ -1180,19 +1195,20 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   for (const w of windows) if (thumbCache.has(w.hwnd)) cached[w.hwnd] = thumbCache.get(w.hwnd);
   const ready = rendererReady(moved ? 600 : 300); // laid out anew for the other monitor
   // resume: still on screen (closing) — the renderer turns the animation around instead of restarting.
-  overview.webContents.send('overview:open', { windows, desks, mode, light: overviewLight, thumbs: cached, front: front ? frontSeq : 0, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
+  overview.webContents.send('overview:open', { windows, desks, mode, light: overviewLight, thumbs: cached, front: front ? shot.seq : 0, token: ready.token, resume: overview.isVisible(), place: { width: place.width, height: place.height, monitorX: place.x, monitorY: place.y - BAR_H } });
   // Windows never seen before get their picture as soon as it can be had. The others have one, and the page puts
   // fresh ones in only once the flight is over: having every window drawn anew in its first moments cost it frames.
   captureThumbnails(windows.filter((w) => !thumbCache.has(w.hwnd)), gen);
   // The picture of the window in front takes the longest (it is a screenful): the renderer lays out everything
   // else meanwhile, and puts it in at last.
-  let gameShown = false;
+  let gameShown = false, shotTimes = '';
   if (front) {
-    const cap = await Promise.race([fgShot, new Promise((r) => setTimeout(() => r(null), 150))]);
+    const cap = await Promise.race([shot.shot, new Promise((r) => setTimeout(() => r(null), 150))]);
     let picture = null;
     if (cap && cap.sent) {
       if (rawShot && rawShot.hwnd === fg) rawShot = null; // a fresh preview follows
       gameShown = game && !!cap.data;
+      shotTimes = ` (${cap.width}x${cap.height} asked ${cap.times[0] - T0}, drawn ${cap.times[1] - T0}, sent ${cap.times[2] - T0}, kept ${!!cap.data})`;
       if (cap.data) setTimeout(() => keepFront(cap, game), game ? THUMBS_AFTER_MS : 0);
     } else if (cap && gen === overviewGen) {
       const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
@@ -1220,7 +1236,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   const fgOk = win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.focus();
   dlog('overview shown; windows=' + windows.length, 'ready=' + ok, 'foreground=' + fgOk, 'visible=' + overview.isVisible());
-  dlog(`open timings: workspaces by ${tDesks}ms, windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms later, show+focus ${Date.now() - T2}ms, total ${Date.now() - T0}ms`);
+  dlog(`open timings: workspaces by ${tDesks}ms, windows by ${tWindows}ms, front picture by ${T1 - T0}ms${shotTimes}, renderer ready ${T2 - T1}ms later, show+focus ${Date.now() - T2}ms, total ${Date.now() - T0}ms`);
   health.count('overviewOpens');
   if (Date.now() - T0 > 400) health.log(`slow overview open: windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms (ok=${ok}), show+focus ${Date.now() - T2}ms`);
   setTimeout(() => overviewOpen && debugSnapshot('open-' + Date.now()), 1500);
@@ -2010,7 +2026,7 @@ function syncSuperHook() {
   }).catch((e) => slog('super key hook failed:', e.message));
 }
 async function hookKeys() {
-  const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); }, onWinCombo);
+  const where = await win32.startSuperHook(onSuperTap, (what) => { if (!quitting && restCreated) switcher.key(what); }, onWinCombo, onSuperDown);
   slog('super key hook: ' + where);
   if (!where) console.warn('Super key hook unavailable; use Alt+F1');
 }
@@ -2284,6 +2300,7 @@ app.whenReady().then(async () => {
   const t0 = Date.now();
   health.init(path.dirname(prefs.file()));
   health.log('---- start', 'v' + app.getVersion(), 'pid ' + process.pid, 'at +' + Math.round(process.uptime() * 1000) + 'ms',
+    `(program ${globalThis.bootAt - Math.round(process.getCreationTime())}ms, own code ${loadedAt - globalThis.bootAt}ms, Electron ${Date.now() - loadedAt}ms)`,
     'Windows up ' + Math.round(require('os').uptime()) + 's', process.execPath);
   process.on('uncaughtException', (e) => health.log('uncaught', (e && e.stack) || String(e)));
   process.on('unhandledRejection', (e) => health.log('unhandled rejection', (e && e.stack) || String(e)));

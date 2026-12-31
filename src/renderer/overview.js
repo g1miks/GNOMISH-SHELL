@@ -1524,10 +1524,18 @@ api.on('wallpaper:changed', prepareWallpaper);
 let frontCame = null, onFront = null;
 api.on('overview:front', (f) => { frontCame = f; if (onFront) onFront(); });
 let shotWanted = 0, shot = null;
+// Begun when Win goes down, it can be here before the overview is told to open; it is not, after Win+<key>.
+let earlyShot = null, earlyTimer = null, shotSeen = 0;
 addEventListener('message', (e) => {
   if (e.source !== window || e.data !== 'front:port' || !e.ports[0]) return;
   e.ports[0].onmessage = (m) => {
-    if (m.data.id !== shotWanted) return; // too late
+    if (m.data.id !== shotWanted) {
+      if (m.data.id <= shotSeen) return; // too late
+      earlyShot = m.data;
+      clearTimeout(earlyTimer);
+      earlyTimer = setTimeout(() => { earlyShot = null; }, 1000);
+      return;
+    }
     shot = m.data;
     if (onFront) onFront();
   };
@@ -1562,7 +1570,9 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
   state.open = true;
   state.light = !!light; // over a game: no moving previews, no moving wallpaper
   shotWanted = front || 0;
-  shot = null;
+  shot = front && earlyShot && earlyShot.id === front ? earlyShot : null;
+  earlyShot = null;
+  if (front) shotSeen = front;
   if (place) {
     monitorAt = { x: place.monitorX, y: place.monitorY };
     // Opened on another monitor than last time: the window's new size has to arrive here first.

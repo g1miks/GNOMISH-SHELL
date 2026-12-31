@@ -29,16 +29,19 @@ process.parentPort.on('message', (e) => {
     return;
   }
   const { id, hwnd, maxWidth, fromScreen, front, keep } = e.data;
-  let cap = null;
+  const times = [Date.now()]; // asked, drawn, sent: for the debug log
+  let cap = null, redFirst = false;
   try {
-    if (fromScreen) cap = win32.captureScreenOf(hwnd, maxWidth);
+    if (fromScreen) { cap = win32.captureScreenOf(hwnd, maxWidth, !!(front && page)); redFirst = !!(cap && front && page); }
     if (!cap) cap = win32.captureWindow(hwnd, maxWidth);
   } catch { /* window went away: no picture */ }
   if (cap && front && page) {
-    swapRedBlue(cap.data);
+    times.push(Date.now());
+    if (!redFirst) swapRedBlue(cap.data);
     page.postMessage({ id: front, hwnd, width: cap.width, height: cap.height, data: cap.data });
+    times.push(Date.now());
     if (keep) swapRedBlue(cap.data);
-    process.parentPort.postMessage({ id, hwnd, width: cap.width, height: cap.height, sent: true, data: keep ? cap.data : null });
+    process.parentPort.postMessage({ id, hwnd, width: cap.width, height: cap.height, sent: true, times, data: keep ? cap.data : null });
     return;
   }
   process.parentPort.postMessage(cap ? { id, hwnd, width: cap.width, height: cap.height, data: cap.data } : { id, hwnd });

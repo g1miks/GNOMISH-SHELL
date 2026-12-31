@@ -6,7 +6,7 @@
 // answer, garbage collection): in games every key press could lag, worse the longer the shell ran.
 // Here the thread does nothing but wait for messages, so a key is passed on at once, always.
 //
-// A tap of the Windows key alone is reported to the main thread ('tap'); Win+<key> combos go
+// Win going down is told to the main thread ('down'), and a tap of it alone ('tap'); Win+<key> combos go
 // through untouched, or are told ({ combo }) where Win must be kept from Windows (makeKeeper in supertap.js). Alt+Tab is kept from Windows and told step by step ({ alttab }, see alttab.js).
 // Shared memory says which of the two are wanted, and whether the switcher is open (the main thread
 // closes it as well, after a click): this thread waits in GetMessageW and hears no messages.
@@ -159,7 +159,7 @@ if (hook) {
   const msg = {};
   while (GetMessageW(msg, 0, 0, 0) > 0) {
     if (msg.message === WM_APP_REHOOK) rehook();
-    else if (msg.message === WM_APP_DOWN) { tries = 0; if (!timer) timer = Number(SetTimer(0, 0, 10, 0)); maskHeldWin(); }
+    else if (msg.message === WM_APP_DOWN) { parentPort.postMessage('down'); tries = 0; if (!timer) timer = Number(SetTimer(0, 0, 10, 0)); maskHeldWin(); }
     else if (msg.message === WM_TIMER && oldTimer && Number(msg.wParam) === oldTimer) dropOld();
     else if (msg.message === WM_TIMER && timer) maskHeldWin();
   }
