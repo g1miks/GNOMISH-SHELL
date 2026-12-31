@@ -4,6 +4,8 @@
 // has stood still for 20 seconds and more. The main thread counts a beat up every 250 ms; when it stops,
 // Windows is asked, while it lasts, what that thread is waiting for (its wait chain: a window that does not
 // answer, a COM server that does not start, another program's lock) and who keeps the processor busy.
+// Whether the whole of Windows stands still or only the shell shows in how long a harmless question takes that
+// needs the same lock as everything to do with windows.
 // Nothing here touches the main thread, and as long as the beat goes on it costs one look a second.
 const { parentPort, workerData } = require('worker_threads');
 const os = require('os');
@@ -21,10 +23,14 @@ function load() {
   const koffi = require('koffi');
   const advapi = koffi.load('advapi32.dll');
   const ntdll = koffi.load('ntdll.dll');
+  const user32 = koffi.load('user32.dll');
   api = {
     address: koffi.address,
     open: advapi.func('void * __stdcall OpenThreadWaitChainSession(uint32 flags, void *callback)'),
     chain: advapi.func('bool __stdcall GetThreadWaitChain(void *session, uintptr context, uint32 flags, uint32 tid, _Inout_ uint32 *count, void *nodes, _Out_ int32 *cycle)'),
+    front: user32.func('intptr __stdcall GetForegroundWindow()'),
+    owner: user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr hwnd, _Out_ uint32 *pid)'),
+    find: user32.func('intptr __stdcall FindWindowExW(intptr parent, intptr after, str16 cls, str16 title)'),
     query: ntdll.func('int32 __stdcall NtQuerySystemInformation(int32 what, void *buf, uint32 size, _Out_ uint32 *need)'),
   };
   api.session = api.open(0, null);
@@ -75,6 +81,20 @@ function processes(tid) {
   }
 }
 
+function inFront(names) {
+  const hwnd = api.front(), pid = [0];
+  if (!hwnd) return 'nothing';
+  api.owner(hwnd, pid);
+  return names.get(pid[0]) || 'pid ' + pid[0];
+}
+// Asked last: with Windows' own lock held this waits as well, until the hang is over.
+function lockWait() {
+  const t = Date.now();
+  api.find(0, 0, 'Gnomish: no such window', null);
+  const ms = Date.now() - t;
+  return ms > 30 ? `all of Windows waits (${ms}ms)` : 'the rest of Windows goes on';
+}
+
 let beat = -1, hang = null, before = null;
 function look() {
   const now = Atomics.load(shared, 0);
@@ -97,6 +117,7 @@ function look() {
       line += `; from disk ${p.faults - before.faults}; busy: ${busy.join(', ')}`;
     }
     before = { t, cpu: p.cpu, faults: p.faults };
+    line += `; in front: ${inFront(p.names)}; ${lockWait()}`;
     hang.samples.push(line);
   } catch (e) { hang.samples.push('failed: ' + e.message); }
 }

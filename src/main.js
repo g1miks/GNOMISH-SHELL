@@ -55,6 +55,7 @@ try { process.chdir(require('os').homedir()); } catch { /* stays where it is */ 
 // GNOMISH_DEBUG=<dir>: log shell events there and save what the overview shows after it opens.
 const DEBUG_DIR = process.env.GNOMISH_DEBUG || null;
 const health = require('./healthlog');
+health.watchIpc(ipcMain);
 // Always kept (shell.log in the settings folder): how the start went, and what is worth knowing later.
 function slog(...a) { health.log(...a); dlog(...a); }
 function dlog(...a) {
@@ -151,7 +152,7 @@ const preload = path.join(__dirname, 'preload.js');
 let ownHwndCache = null;
 function ownHwnds() {
   if (ownHwndCache) return ownHwndCache;
-  const list = [...[...bars.values()].map((b) => b.win), overview, popover, switcher.window()].filter(alive).map((w) => win32.hwndFromBuffer(w.getNativeWindowHandle()));
+  const list = [...[...bars.values(), ...restingBars.values()].map((b) => b.win), overview, popover, switcher.window()].filter(alive).map((w) => win32.hwndFromBuffer(w.getNativeWindowHandle()));
   if (topbar && overview && popover) ownHwndCache = list;
   return list;
 }
@@ -190,7 +191,10 @@ function baseWindowOptions(extra) {
 // Each reserves its own strip and goes away for a fullscreen app on its own monitor only.
 const bars = new Map(); // 'main' | display id -> Bar
 let mainBar = null;
-const toBars = (channel, payload) => { for (const b of bars.values()) b.send(channel, payload); };
+// Bars whose monitor has gone a moment ago (see Bar.rest); they are told everything as well, to be right at once
+// when it is back.
+const restingBars = new Map(); // display id -> Bar
+const toBars = (channel, payload) => { for (const b of [...bars.values(), ...restingBars.values()]) b.send(channel, payload); };
 // The bar a page's request came from (the main one for anything that is not a bar).
 const barOf = (sender) => [...bars.values()].find((b) => alive(b.win) && b.win.webContents === sender) || mainBar;
 const samePoint = (a, b) => Math.abs(a.left - b.left) <= 2 && Math.abs(a.top - b.top) <= 2;
@@ -211,9 +215,11 @@ let overviewClosingUntil = 0;
 let placesVersion = 0;
 const forgetPlaces = () => { placesVersion++; };
 
+const BAR_RESTS_MS = 60000;
 const TIP_H = 130; // room for the tallest hint and its shadow
 class Bar {
-  constructor(id) {
+  // opened: what Electron gives for a window that a page has opened (see openBar)
+  constructor(id, opened) {
     this.id = id;
     this.away = false;
     this.fade = null;
@@ -235,23 +241,27 @@ class Bar {
       // including the edge of the monitor next to it.
       thickFrame: false,
       backgroundColor: '#000000',
+      ...(opened && { webContents: opened.webContents }),
     }));
+    health.watchWindow('bar', win);
     this.hwnd = win32.hwndFromBuffer(win.getNativeWindowHandle());
     win.setAlwaysOnTop(true, 'screen-saver');
     win32.disableDwmTransitions(this.hwnd);
     win32.flattenWindow(this.hwnd);
     win32.makePopupWindow(this.hwnd);
     win.setBounds(this.winBounds()); // created 39 px high, see makePopupWindow
-    win.loadFile(R('topbar.html'));
+    if (!opened) win.loadFile(R('topbar.html'));
     if (DEBUG_DIR) {
       win.webContents.on('console-message', (e) => dlog(`[topbar ${id}]`, e.message));
       win.webContents.on('input-event', (_e, ev) => { if (ev.type === 'mouseDown' || ev.type === 'mouseUp') dlog(`[topbar ${id} input]`, ev.type, ev.x, ev.y); });
     }
     // The hints (tip.js) lie under the bar, in a window the page opens for itself. It stays, hidden, for the next one.
     this.tip = null;
-    win.webContents.setWindowOpenHandler(({ url }) => (url !== 'about:blank' ? { action: 'deny' } : { action: 'allow',
+    win.webContents.setWindowOpenHandler(({ url, frameName }) => (this === mainBar && openingBars.has(frameName) ? { action: 'allow', createWindow: (o) => openedBar(frameName, o) }
+      : url !== 'about:blank' ? { action: 'deny' } : { action: 'allow',
       overrideBrowserWindowOptions: baseWindowOptions({ ...this.tipBounds(), type: 'toolbar', transparent: true, focusable: false, hasShadow: false, thickFrame: false }) }));
-    win.webContents.on('did-create-window', (tip) => {
+    win.webContents.on('did-create-window', (tip, { frameName }) => {
+      if (!/^tips/.test(frameName)) return;
       this.dropTip();
       this.tip = tip;
       tip.setIgnoreMouseEvents(true);
@@ -462,16 +472,59 @@ class Bar {
     }
   }
 
-  destroy() { // its monitor is gone
-    clearInterval(this.fade);
+  // Its monitor is gone. A monitor that wakes up, or a loose cable, comes and goes several times within a minute: the
+  // bar waits for it off screen, and is let go only when it stays away.
+  rest() {
+    this.stopFade();
     clearTimeout(this.leaveTimer);
     clearTimeout(this.returnTimer);
+    this.leaveTimer = this.returnTimer = null;
     bars.delete(this.id);
-    ownHwndCache = null;
+    restingBars.set(this.id, this);
     win32.removeAppBar(this.hwnd);
+    this.reserved = '';
     this.dropTip();
-    if (alive(this.win)) this.win.destroy();
+    this.away = true;
+    this.send('bar:away', true);
+    if (alive(this.win)) this.win.setBounds(this.winBounds());
+    this.restTimer = setTimeout(() => {
+      restingBars.delete(this.id);
+      ownHwndCache = null;
+      if (alive(this.win)) this.win.destroy();
+    }, BAR_RESTS_MS);
   }
+  wake() {
+    clearTimeout(this.restTimer);
+    restingBars.delete(this.id);
+    bars.set(this.id, this);
+    this.placesSeen = -1;
+    this.away = this.stale = false;
+    this.unsureSince = 0;
+    for (let i = 0; i < 2; i++) this.win.setBounds(this.winBounds()); // twice: the scale may be another there
+    this.send('bar:away', false);
+    this.reserve();
+  }
+}
+
+// The bar of another monitor is a page of its own, opened by the main bar's page: so it is drawn by the same process,
+// which takes half the memory and half the time of two. Should that page not get to it, the bar is made without it.
+const openingBars = new Map(); // the new window's name -> { id, timer }
+function openBar(id) {
+  const name = 'bar ' + id;
+  if (openingBars.has(name)) return;
+  const instead = () => { openingBars.delete(name); if (!quitting && !bars.has(id) && screen.getAllDisplays().some((d) => d.id === id)) { slog('bar', id, 'on its own'); new Bar(id); } };
+  openingBars.set(name, { id, timer: setTimeout(instead, 3000) });
+  const page = mainBar.win.webContents;
+  if (page.isLoadingMainFrame()) page.once('did-finish-load', () => { if (openingBars.has(name)) mainBar.send('bar:open', id); });
+  else mainBar.send('bar:open', id);
+}
+function openedBar(name, options) {
+  const { id, timer } = openingBars.get(name);
+  clearTimeout(timer);
+  openingBars.delete(name);
+  const bar = new Bar(id, options);
+  setTimeout(updateBars, 0); // its monitor may have gone meanwhile
+  return bar.win.webContents;
 }
 
 function createTopbar() {
@@ -496,14 +549,15 @@ function updateBars() {
   const others = screen.getAllDisplays().filter((d) => d.id !== primary);
   for (const bar of [...bars.values()]) {
     if (bar === mainBar || others.some((d) => d.id === bar.id)) continue;
-    slog('monitor gone: bar', bar.id, 'removed');
+    slog('monitor gone: bar', bar.id, 'put aside');
     if (popoverBar === bar) closePopover({ restore: false });
-    bar.destroy();
+    bar.rest();
   }
   for (const d of others) {
-    if (bars.has(d.id)) continue;
+    if (bars.has(d.id) || openingBars.has('bar ' + d.id)) continue;
+    if (restingBars.has(d.id)) { slog('monitor back:', d.id, JSON.stringify(d.bounds)); restingBars.get(d.id).wake(); continue; }
     slog('bar for monitor', d.id, JSON.stringify(d.bounds), 'scale ' + d.scaleFactor);
-    new Bar(d.id);
+    openBar(d.id);
   }
   for (const bar of bars.values()) if (bar.win.isVisible()) bar.reserve(); // a new one does it once shown
 }
@@ -688,6 +742,7 @@ function createOverview() {
     transparent: true,
     backgroundColor: '#00000000',
   }));
+  health.watchWindow('overview', overview);
   overview.setAlwaysOnTop(true, 'pop-up-menu');
   win32.disableDwmTransitions(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overviewLoaded = false;
@@ -1302,7 +1357,7 @@ function wakeWindowsSoon() {
   const wake = () => {
     if (quitting || overviewOpen) return;
     const t = Date.now();
-    const n = win32.wakeWindows(ownHwnds());
+    const n = health.timed('wake windows', () => win32.wakeWindows(ownHwnds()));
     dlog('woke ' + n + ' windows in ' + (Date.now() - t) + 'ms');
   };
   wake();
@@ -1324,6 +1379,7 @@ const switcher = makeSwitcher({
     const b = mainBar.bounds();
     // A tool window, as the overview: browsers under it go on drawing. It never takes the focus.
     const win = new BrowserWindow(baseWindowOptions({ x: b.x, y: b.y, width: b.width, height: b.height, type: 'toolbar', transparent: true, focusable: false, hasShadow: false }));
+    health.watchWindow('Alt+Tab', win);
     win.setAlwaysOnTop(true, 'screen-saver');
     win32.disableDwmTransitions(win32.hwndFromBuffer(win.getNativeWindowHandle()));
     win.loadFile(R('switcher.html'));
@@ -1392,7 +1448,7 @@ function restoreFocus() {
 
 // ---------------------------------------------------------------- popover (calendar / quick settings)
 function createPopover() {
-  popover = new BrowserWindow(baseWindowOptions({ width: 360, height: 420, transparent: true, hasShadow: false }));
+  popover = health.watchWindow('menu', new BrowserWindow(baseWindowOptions({ width: 360, height: 420, transparent: true, hasShadow: false })));
   popover.setAlwaysOnTop(true, 'screen-saver');
   win32.disableDwmTransitions(win32.hwndFromBuffer(popover.getNativeWindowHandle()));
   popover.loadFile(R('popover.html'));
@@ -2127,7 +2183,7 @@ function cleanup() {
   win32.stopSuperHook();
   desktops.stop(true);
   win32.unwatchWindows();
-  win32.removeAppBar();
+  win32.removeAppBars();
   volume.release();
   battery.stop();
   audio.stop();

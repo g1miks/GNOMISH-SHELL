@@ -80,6 +80,22 @@ function timed(name, fn, ms = 30) {
   }
 }
 
+// Names what the main thread is at while it answers a page or moves one of the shell's windows: Windows can keep it
+// waiting in either, and the log then said "nothing of its own".
+function watchIpc(ipcMain) {
+  for (const kind of ['handle', 'on']) {
+    const add = ipcMain[kind];
+    ipcMain[kind] = (channel, fn) => add.call(ipcMain, channel, (...a) => timed(channel, () => fn(...a)));
+  }
+}
+function watchWindow(name, win) {
+  for (const m of ['show', 'showInactive', 'hide', 'focus', 'setBounds', 'setOpacity', 'moveTop', 'destroy']) {
+    const f = win[m];
+    win[m] = (...a) => timed(name + ' ' + m, () => f.apply(win, a));
+  }
+  return win;
+}
+
 // ---- main-thread stalls: a timer that should tick every 250 ms, and how late it was.
 // One that held the thread for a quarter of a second or more is logged right away with the trace.
 const STALL_MS = 250;
@@ -148,4 +164,4 @@ function startHealth(metrics, extra) {
   setInterval(write, EVERY_MS).unref();
 }
 
-module.exports = { init, log, count, trace, timed, recentTrace, startHealth, watchFromOutside };
+module.exports = { init, log, count, trace, timed, recentTrace, startHealth, watchFromOutside, watchIpc, watchWindow };

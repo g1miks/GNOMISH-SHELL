@@ -277,8 +277,9 @@ async function runAppBar() {
   appBarBusy = true;
   try {
     while (appBarNext.size) {
-      const [hwnd, { callbackMessage, physRect, done }] = appBarNext.entries().next().value;
+      const [hwnd, { callbackMessage, physRect, done, remove }] = appBarNext.entries().next().value;
       appBarNext.delete(hwnd);
+      if (remove) { if (appBars.delete(hwnd)) await abmAsync(ABM_REMOVE, appBarData(hwnd, null)); continue; }
       if (!IsWindow(hwnd)) { appBars.delete(hwnd); continue; } // its monitor was unplugged meanwhile
       const t = Date.now();
       if (!appBars.has(hwnd)) {
@@ -325,13 +326,16 @@ function workAreaTop(mon) {
   return i ? i.work.top : null;
 }
 
-// One bar (its monitor is gone), or all of them (the shell quits).
+// One bar: its monitor is gone. In turn with the other messages, not waited for.
 function removeAppBar(hwnd) {
-  for (const h of hwnd ? [hwnd] : [...appBars]) {
-    appBarNext.delete(h);
-    if (!appBars.delete(h)) continue;
-    SHAppBarMessage(ABM_REMOVE, appBarData(h, null));
-  }
+  appBarNext.set(hwnd, { remove: true });
+  if (!appBarBusy) runAppBar();
+}
+// All of them, at once: the shell quits.
+function removeAppBars() {
+  appBarNext.clear();
+  for (const h of appBars) SHAppBarMessage(ABM_REMOVE, appBarData(h, null));
+  appBars.clear();
 }
 
 // ---- Super key: a tap of the Windows key toggles the overview instead of opening Start.
@@ -1178,6 +1182,7 @@ module.exports = {
   wallpaperPath,
   registerAppBar,
   removeAppBar,
+  removeAppBars,
   windowClass: (h) => className(h),
   isAway,
   forgetAppBar,

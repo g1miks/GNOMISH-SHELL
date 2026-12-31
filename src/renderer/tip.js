@@ -32,7 +32,7 @@
     if (box && box.isConnected && (!outside || !tipWindow.closed)) return box;
     let doc = document;
     if (outside) {
-      tipWindow = window.open('about:blank', 'tips');
+      tipWindow = window.open('about:blank', 'tips ' + window.name);
       if (!tipWindow) return null;
       doc = tipWindow.document;
       for (const href of ['theme.css', 'tip.css']) {

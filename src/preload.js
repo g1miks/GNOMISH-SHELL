@@ -75,7 +75,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   recFailed: (message) => ipcRenderer.send('rec:failed', message),
   framesStalled: (info) => ipcRenderer.send('diag:frames', info),
   on: (channel, fn) => {
-    const allowed = ['bar:away', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
+    const allowed = ['bar:away', 'bar:open', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
       'battery:state', 'layout:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
       'desks:state', 'overview:desks', 'overview:step', 'overview:front',

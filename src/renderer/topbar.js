@@ -66,6 +66,8 @@ async function renderNet() {
 // so nothing is polled (each poll is a call into Windows on the shell's main thread). They are
 // brought up to date the moment the bar comes back.
 let barAway = false;
+// The bars of the other monitors are opened by this page, so that one process draws them all (see openBar in main.js).
+api.on('bar:open', (id) => window.open('topbar.html', 'bar ' + id));
 api.on('bar:away', (away) => {
   barAway = away;
   if (away) hideTip();
