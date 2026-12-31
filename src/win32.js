@@ -716,14 +716,10 @@ function showTaskbar(originalState) {
 // ---- "Tray" peek: is the user still working with the taskbar we brought up?
 const POINT = koffi.struct('POINT', { x: 'int32', y: 'int32' });
 const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)');
-const SetCursorPos = user32.func('bool __stdcall SetCursorPos(int x, int y)');
 const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
 // The pointer in physical pixels; null where Windows does not say (the lock screen, a UAC prompt).
 function cursorPos() { const p = {}; return GetCursorPos(p) ? p : null; }
-function setCursorPos(x, y) { return SetCursorPos(x, y); }
-// A mouse button held down: something is being dragged.
 function altHeld() { return GetAsyncKeyState(0x12) < 0; }
-function mouseHeld() { return [1, 2, 4].some((vk) => GetAsyncKeyState(vk) < 0); }
 const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr hwnd, _Out_ RECT *rc)');
 const GetAncestor = user32.func('intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)');
 const GA_ROOTOWNER = 3;
@@ -775,15 +771,6 @@ function foregroundIsFullscreen(mon, excludeHwnds = []) {
   const r = {};
   if (!GetWindowRect(fg, r)) return false;
   return r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
-}
-
-// Which of these monitors the foreground window covers whole (index, -1: none). Says nothing about it being
-// fullscreen; it is the cheap sign that foregroundIsFullscreen is worth asking again.
-function coveredByForeground(mons) {
-  const fg = Number(GetForegroundWindow());
-  const r = {};
-  if (!fg || !GetWindowRect(fg, r)) return -1;
-  return mons.findIndex((m) => r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom);
 }
 
 // Does this window cover its whole monitor (a game, a video), as opposed to an ordinary maximized one?
@@ -1351,10 +1338,7 @@ module.exports = {
   showTaskbarWindow,
   isTaskbarInUse,
   cursorPos,
-  setCursorPos,
-  mouseHeld,
   foregroundIsFullscreen,
-  coveredByForeground,
   coversMonitor,
   looksLikeGame,
   foregroundInfo,

@@ -412,6 +412,7 @@ class Bar {
     this.away = away;
     if (away) this.showTip(false);
     health.trace(away ? 'bar away' : 'bar back', this.id);
+    briefLookout();
     audio.watch([...bars.values()].some((b) => !b.away)); // who uses the microphone: only while a bar can show it
     const closingLeft = this === overviewBar() ? overviewClosingUntil - Date.now() : 0;
     audio.beCalm(fullscreenAnywhere());
@@ -591,68 +592,41 @@ function syncBars() {
   win32.guardWinKey();
   for (const bar of bars.values()) bar.sync();
   syncForeground();
+  briefLookout();
   if (!fgFullscreen) keepBelowBar(win32.foregroundWindow());
 }
 
 // A video or game entering or leaving fullscreen in its own window changes no foreground window, and
 // Explorer's message about it comes up to a third of a second late or not at all: the bar was missing for
-// a moment after every fullscreen video. So whether the window in front covers a monitor is looked at often
-// (two calls into Windows), and the bars are brought in line only when that changes.
-const COVER_CHECK_MS = 50;
-let covered = -1;
-function watchCover() {
-  if (quitting || overviewOpen || !alive(topbar)) return;
-  const now = win32.coveredByForeground([...bars.values()].map((b) => b.phys()));
-  if (now === covered) return;
-  covered = now;
+// a moment after every fullscreen video. So whether the window in front covers a monitor is looked at often,
+// and the bars are brought in line only when that changes. The same goes for the hot corners and the keyboard
+// layout. All of it is looked at on a thread of its own (lookout.js), which has to know a few things for that.
+let tellLookout = null;
+let lookoutKnows = '';
+let covered = -1, coveredNow = -1;
+let connection = null; // to the internet: see network.js
+function briefLookout() {
+  if (!tellLookout || quitting || !alive(topbar)) return;
+  const all = screen.getAllDisplays().map((d) => d.bounds);
+  const mons = [...bars.values()].map((b) => ({ id: b.id, ...b.phys(), away: b.away, open: corner.openOnLeft(b.bounds(), all) }));
+  const seen = mons.some((m) => !m.away); // while games or videos cover every monitor, nobody sees the bar
+  const what = { mons, corner: !!prefsNow.hotCorner, layout: seen && !!prefsNow.showLayout, net: seen };
+  const text = JSON.stringify(what);
+  if (text === lookoutKnows) return;
+  lookoutKnows = text;
+  tellLookout(what);
+}
+function onSeen(m) {
+  if (quitting || !alive(topbar)) return;
+  if ('covered' in m) { coveredNow = m.covered; coverChanged(); }
+  if ('corner' in m) health.timed('hot corner', () => { const bar = bars.get(m.corner); if (bar && !bar.away && prefsNow.hotCorner) toggleOverview(bar); });
+  if ('layout' in m) { layout.heard(m.layout); toBars('layout:state', m.layout); dlog('keyboard layout', JSON.stringify(m.layout)); }
+  if ('net' in m) { connection = m.net; toBars('net:state', m.net); }
+}
+function coverChanged() {
+  if (quitting || overviewOpen || coveredNow === covered) return;
+  covered = coveredNow;
   health.timed('sync bar (cover)', syncBars);
-}
-
-// Hot corner: the pointer pushed into a monitor's top-left corner opens the overview, as in GNOME; armed
-// again once the pointer has left it. Followed here and not in the bar's page: the page is not always
-// told that the pointer left (the overview closed under it), and Windows can carry a push past the
-// corner to the next monitor (see corner.js). Looked at only while the setting is on.
-const CORNER_CHECK_MS = 30, CORNER_PX = 3, CORNER_PAUSE_MS = 600;
-let cornerTimer = null;
-let cornerPath = [];
-let cornerArmed = false;
-let cornerAt = 0;
-let cornerHold = null; // just put into the corner: a move Windows was still working on can carry it off again
-function fireCorner(bar) {
-  if (!cornerArmed) return;
-  cornerArmed = false;
-  if (Date.now() - cornerAt < CORNER_PAUSE_MS) return;
-  cornerAt = Date.now();
-  toggleOverview(bar);
-}
-function watchCorner() {
-  const now = quitting || !alive(topbar) ? null : win32.cursorPos();
-  const [a, b] = cornerPath;
-  cornerPath = now ? [b, now] : [];
-  if (!now) return;
-  if (cornerHold && Date.now() > cornerHold.until) cornerHold = null;
-  if (cornerHold && now.x < cornerHold.left) { win32.setCursorPos(cornerHold.left, cornerHold.top); cornerPath = []; return; }
-  if (a && b && now.x === b.x && now.y === b.y && now.x === a.x && now.y === a.y) return; // at rest
-  let inside = null;
-  for (const bar of bars.values()) {
-    if (bar.away) continue; // a game or video on that monitor
-    const mon = bar.phys();
-    if (now.x >= mon.left && now.x < mon.left + CORNER_PX && now.y >= mon.top && now.y < mon.top + CORNER_PX) { inside = bar; break; }
-    if (!a || !b || !corner.pushedToCorner(a, b, now, mon) || win32.mouseHeld()) continue;
-    if (corner.openOnLeft(bar.bounds(), screen.getAllDisplays().map((d) => d.bounds))) continue;
-    win32.setCursorPos(mon.left, mon.top);
-    cornerHold = { left: mon.left, top: mon.top, until: Date.now() + 300 };
-    cornerPath = [];
-    cornerArmed = true;
-    fireCorner(bar);
-    return;
-  }
-  if (!inside) cornerArmed = true;
-  else if (!win32.mouseHeld()) fireCorner(inside); // not with something dragged into it
-}
-function syncCorner() {
-  if (prefsNow.hotCorner && !cornerTimer) { cornerPath = []; cornerArmed = false; cornerTimer = setInterval(watchCorner, CORNER_CHECK_MS); }
-  else if (!prefsNow.hotCorner && cornerTimer) { clearInterval(cornerTimer); cornerTimer = null; }
 }
 
 // Is the window the user is in fullscreen, on whichever monitor? Then the shell keeps out of its way:
@@ -1023,6 +997,10 @@ function thumbFromCapture(cap) {
 // active window is refreshed every few seconds and again when it loses focus.
 // Nothing is captured while a fullscreen app (game) runs or the overview is open.
 const SNAPSHOT_EVERY = 4000;
+// A window the user stays in: 4 s after the last picture, then 8, then 12. Each has the window drawn once more and
+// some megabytes sent here, ~25 ms of work.
+const SNAPSHOT_SELDOM = 12000;
+let snapshotGap = { hwnd: 0, ms: SNAPSHOT_EVERY };
 // The regular picture of the window in front is replaced by the next one 4 s later, nearly always unseen: it is
 // kept as it came and turned into a preview (scaled, encoded: ~13 ms of this thread) only when one is needed.
 let rawShot = null; // the capture
@@ -1049,7 +1027,7 @@ function centreToast(hwnd) {
     if (!place() || Date.now() - t0 > 60000) { clearInterval(toastTimer); toastTimer = null; }
   }, 100);
 }
-// See 'frames:watch' in topbar.js: the bar's frames timed for a few seconds after an app comes forward.
+// See 'frames:watch' in topbar.js: how late the bar's frames are, for a few seconds after an app comes forward.
 let frameWatchAt = 0;
 function watchBarFrames(hwnd) {
   if (mainBar.away || !alive(topbar) || ownHwnds().includes(hwnd) || Date.now() - frameWatchAt < 4000) return;
@@ -1092,13 +1070,17 @@ async function snapshotWindow(hwnd, now) {
   }
   const t = Date.now();
   const last = lastSnapshot.get(hwnd) || 0;
-  if (!now && t - last < SNAPSHOT_EVERY - 500) return;
+  if (snapshotGap.hwnd !== hwnd) snapshotGap = { hwnd, ms: SNAPSHOT_EVERY };
+  // (Just left: its last look counts, however long the user was in it.)
+  const gap = win32.foregroundWindow() === hwnd ? snapshotGap.ms : SNAPSHOT_EVERY;
+  if (!now && t - last < gap - 500) return;
   // No keyboard or mouse input since the last picture of this window: it is very likely unchanged
   // (reading, a paused page), so the capture (~40 ms of helper and encoding work, every 4 s, about
   // half of what the shell costs at idle) is skipped. A video playing on its own keeps the frame from
   // the last time the user touched anything, which is fine for a preview.
   if (!now && last && powerMonitor.getSystemIdleTime() * 1000 >= t - last) return;
   lastSnapshot.set(hwnd, t);
+  snapshotGap.ms = Math.min(snapshotGap.ms + SNAPSHOT_EVERY, SNAPSHOT_SELDOM);
   const cap = await captureWindowAsync(hwnd, captureWidthFor(hwnd));
   if (quitting) return;
   if (!cap) { // minimized before it could be drawn: the last regular picture is the one to show
@@ -1336,6 +1318,7 @@ const OVERVIEW_CLOSE_MS = 295; // overview.css: until the preview has given way 
 function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!overviewOpen) return Promise.resolve();
   overviewOpen = false;
+  setTimeout(coverChanged, 50);
   const gen = ++overviewGen;
   endLivePreviews();
   // "Focus on hover" stays paused until the overview is really gone: with the pointer still over it
@@ -1706,15 +1689,12 @@ ipcMain.handle('favorites:set', (_e, ids) => {
 });
 
 // How the internet is reached (cable / Wi-Fi / none), for the top bar's network icon.
-ipcMain.handle('net:get', () => network.connection());
+// What the lookout saw last; it looks again at once.
+ipcMain.handle('net:get', () => {
+  if (tellLookout) tellLookout({ netNow: true });
+  return connection || network.connection();
+});
 // The flag of the keyboard layout (layout.js); a click on it goes to the next one.
-const LAYOUT_CHECK_MS = 100;
-function watchLayout() {
-  if (quitting || !prefsNow.showLayout || [...bars.values()].every((b) => b.away)) return;
-  if (!layout.look()) return;
-  toBars('layout:state', layout.state());
-  dlog('keyboard layout', JSON.stringify(layout.state()));
-}
 ipcMain.handle('layout:get', () => layout.state());
 ipcMain.handle('layout:next', () => layout.next());
 // Wi-Fi in quick settings (wifi.js). Asked for the list of networks the first time, Windows may put a question
@@ -1841,12 +1821,9 @@ ipcMain.handle('media:control', async (_e, cmd) => {
 // Notifications in the calendar: Windows' notification centre, polled while the calendar is open
 // (the last answer kept, so the list shows at once next time). Each one is matched to an app of the
 // catalog for its icon and for opening it.
-// The helper is a whole PowerShell process (tens of MB): stopped after the calendar has been closed for a while.
-const NOTIF_IDLE_STOP_MS = 90000;
 let notifState = null;
 let notifTimer = null;
 let notifBusy = false;
-let notifIdleTimer = null;
 function notifEntry(n) {
   const cat = apps.getCatalog();
   const aumid = (n.aumid || '').toLowerCase();
@@ -1876,12 +1853,7 @@ async function pollNotifications() {
 function watchNotifications(on) {
   clearInterval(notifTimer);
   notifTimer = null;
-  clearTimeout(notifIdleTimer);
-  notifIdleTimer = null;
-  if (!on) {
-    notifIdleTimer = setTimeout(() => { notifIdleTimer = null; notifications.stop(); }, NOTIF_IDLE_STOP_MS);
-    return;
-  }
+  if (!on) return;
   pollNotifications();
   notifTimer = setInterval(pollNotifications, 2000);
 }
@@ -2229,7 +2201,7 @@ function onPrefsChanged(next) {
   battery.setLow(next.lowCharge);
   syncMicLevel(next);
   syncSuperHook();
-  syncCorner();
+  briefLookout();
   syncDesktops();
   toBars('prefs:changed', pagePrefs());
   for (const w of [overview, popover, switcher.window()]) if (alive(w)) w.webContents.send('prefs:changed', pagePrefs());
@@ -2272,21 +2244,23 @@ function pauseHoverFocus(reason, paused) {
 
 // Brings somebody's window forward. Focus on hover waits until it is there (a game that is loading takes its time)
 // and until the mouse is really moved: the window under a mouse lying still would take the focus right back.
-const HOVER_LOOK_MS = 60, HOVER_MOVED_PX = 4, COMES_FORWARD_MS = 5000;
+const HOVER_LOOK_MS = 60, HOVER_LOOK_SELDOM_MS = 250, HOVER_MOVED_PX = 4, COMES_FORWARD_MS = 5000;
 let hoverWait = null;
 function bringForward(hwnd) {
   const from = win32.foregroundWindow(), at = win32.cursorPos(), t0 = Date.now();
   if (settings.focusOnHover) {
     pauseHoverFocus('switch', true);
-    clearInterval(hoverWait);
-    hoverWait = setInterval(() => {
+    clearTimeout(hoverWait);
+    const look = () => {
       const fg = win32.foregroundWindow(), p = win32.cursorPos();
       const coming = fg !== hwnd && (!fg || fg === from) && win32.isWindow(hwnd) && Date.now() - t0 < COMES_FORWARD_MS;
       const still = at && p && Math.abs(p.x - at.x) <= HOVER_MOVED_PX && Math.abs(p.y - at.y) <= HOVER_MOVED_PX;
-      if (!quitting && (coming || still)) return;
-      clearInterval(hoverWait);
-      if (!quitting) pauseHoverFocus('switch', false);
-    }, HOVER_LOOK_MS);
+      if (quitting) return;
+      if (!coming && !still) { pauseHoverFocus('switch', false); return; }
+      // With the hands on the keyboard this can go on for hours.
+      hoverWait = setTimeout(look, Date.now() - t0 < COMES_FORWARD_MS ? HOVER_LOOK_MS : HOVER_LOOK_SELDOM_MS);
+    };
+    hoverWait = setTimeout(look, HOVER_LOOK_MS);
   }
   return health.timed('bring window forward', () => win32.forceForeground(hwnd));
 }
@@ -2415,7 +2389,6 @@ app.whenReady().then(async () => {
   process.on('unhandledRejection', (e) => health.log('unhandled rejection', (e && e.stack) || String(e)));
   for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, forgetPlaces); // before anyone else hears of it
   health.startHealth(() => app.getAppMetrics(), () => ({ thumbs: thumbCache.size, bars: bars.size, barAway: mainBar ? mainBar.away : false, overviewOpen }));
-  setTimeout(() => { if (!quitting) health.watchFromOutside(win32.threadId()); }, 6000); // not while everything is still coming up
   loadSettings();
   // The two toggles that are also in quick settings live in prefs.json since Gnomish Center;
   // the first start after that takes them over from settings.json.
@@ -2442,6 +2415,7 @@ app.whenReady().then(async () => {
     setTimeout(syncDesktops, 1500);
     setTimeout(() => { if (!quitting && prefsNow.altTab) switcher.prepare(); }, 2500); // the first Alt+Tab is as quick as the rest
     media.init(onMedia, slog);
+    notifications.init(slog);
     setTimeout(() => { if (!quitting) media.prepare(); }, 4000); // the first calendar is as quick as the rest
     wifi.init(slog);
     battery.setLow(prefsNow.lowCharge);
@@ -2466,7 +2440,6 @@ app.whenReady().then(async () => {
   setTimeout(() => { if (!quitting) startGuardian(); }, 3000); // another process starting: not while the bar is still coming up
 
   syncSuperHook();
-  syncCorner();
   globalShortcut.register('Alt+F1', () => toggleOverview());
   part('keys');
   recorder.init(preload, dlog);
@@ -2519,8 +2492,8 @@ app.whenReady().then(async () => {
   screen.on('display-added', () => displaysChanged('added'));
   screen.on('display-removed', () => displaysChanged('removed'));
   setInterval(() => health.timed('sync bar (timer)', syncBars), 1000);
-  setInterval(() => health.timed('cover check', watchCover), COVER_CHECK_MS);
-  setInterval(() => health.timed('keyboard layout', watchLayout), LAYOUT_CHECK_MS);
+  tellLookout = health.watchFromOutside(win32.threadId(), onSeen);
+  briefLookout();
   win32.watchWindows((kind, hwnd) => health.timed('window event ' + kind, () => onWindowEvent(kind, hwnd)));
   setInterval(() => {
     if (quitting || overviewOpen || !alive(topbar) || fgFullscreen) return; // overview / fullscreen app

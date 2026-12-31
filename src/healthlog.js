@@ -123,12 +123,30 @@ function watchLoop() {
   }, 250).unref();
 }
 // Looks at the main thread from outside while it hangs (see stall-worker.js). tid: the main thread's.
-function watchFromOutside(tid) {
-  const { Worker } = require('worker_threads');
-  const w = new Worker(path.join(__dirname, 'stall-worker.js'), { workerData: { shared: shared.buffer, tid } });
-  w.on('message', (m) => log(`hang seen from outside, in: ${marks[m.mark]};`, m.samples.map((s, i) => `[${i + 1}s] ${s}`).join(' ')));
-  w.on('error', (e) => log('stall watcher failed:', (e && e.message) || String(e)));
-  w.unref();
+// The thread keeps the lookout as well (lookout.js): onSeen gets what it tells. -> tell(what), what to look at.
+function watchFromOutside(tid, onSeen) {
+  const threads = require('./threads');
+  let w = null, wanted = null, againIn = 2000;
+  const start = () => {
+    w = threads.join('watch', 'stall-worker.js', { shared: shared.buffer, tid });
+    w.on('message', (m) => {
+      if (m.samples) log(`hang seen from outside, in: ${marks[m.mark]};`, m.samples.map((s, i) => `[${i + 1}s] ${s}`).join(' '));
+      else if (m.error) log('lookout:', m.error);
+      else onSeen(m);
+    });
+    w.on('error', (e) => log('stall watcher failed:', (e && e.message) || String(e)));
+    w.on('exit', () => { // without it the hot corner is dead, and the bar stays under a video
+      w = null;
+      setTimeout(start, againIn).unref();
+      againIn = Math.min(againIn * 2, 5 * 60000);
+    });
+    if (wanted) w.postMessage(wanted);
+  };
+  start();
+  return (what) => {
+    if (what.mons) wanted = what;
+    if (w) w.postMessage(what);
+  };
 }
 // The trace of the last `ms`, times relative to now.
 function recentTrace(ms) {

@@ -1,7 +1,6 @@
 // What is playing, for the player in the calendar: media-worker.js asks Windows. Nothing is asked while the
 // calendar is closed; the thread stays, so that the player is there at once when it opens.
-const path = require('path');
-const { Worker } = require('worker_threads');
+const threads = require('./threads');
 
 const ANSWER_MS = 5000;
 let worker = null;
@@ -13,7 +12,7 @@ const pending = new Map(); // id -> { resolve, timer }
 
 function prepare() {
   if (worker) return;
-  const w = worker = new Worker(path.join(__dirname, 'media-worker.js'));
+  const w = worker = threads.join('sound', 'media-worker.js');
   w.on('message', (m) => {
     if (m.error) log('media worker:', m.error);
     else if (m.id) settle(m.id, m.state);
@@ -24,7 +23,6 @@ function prepare() {
     if (worker === w) worker = null; // started again the next time the calendar opens
     for (const id of [...pending.keys()]) settle(id, null);
   });
-  w.unref();
 }
 function settle(id, state) {
   const p = pending.get(id);

@@ -7,7 +7,8 @@
 // Whether the whole of Windows stands still or only the shell shows in how long a harmless question takes that
 // needs the same lock as everything to do with windows.
 // Nothing here touches the main thread, and as long as the beat goes on it costs one look a second.
-const { parentPort, workerData } = require('worker_threads');
+// The same thread keeps an eye on what would wake the main one too often (lookout.js).
+const { parentPort, workerData } = require('./guest');
 const os = require('os');
 
 const shared = new Int32Array(workerData.shared); // [beat, what the main thread is doing: see mark in healthlog.js]
@@ -121,4 +122,6 @@ function look() {
     hang.samples.push(line);
   } catch (e) { hang.samples.push('failed: ' + e.message); }
 }
-setInterval(look, LOOK_MS);
+setTimeout(() => setInterval(look, LOOK_MS), 6000); // not while everything is still coming up
+
+parentPort.on('message', require('./lookout').start((m) => parentPort.postMessage(m), (error) => parentPort.postMessage({ error })));

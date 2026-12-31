@@ -1,7 +1,6 @@
 // The microphone, the volume of each program and the state of the speaker icon, for the bar and quick settings.
 // audio-worker.js does the work. (The system volume and the choice of speakers are in volume.js, on the main thread.)
-const path = require('path');
-const { Worker } = require('worker_threads');
+const threads = require('./threads');
 
 const ANSWER_MS = 5000;
 const NO_MIC = { available: false, muted: false, users: [] };
@@ -25,7 +24,7 @@ const pending = new Map(); // id -> { resolve, timer }
 
 function start() {
   if (worker) return;
-  const w = worker = new Worker(path.join(__dirname, 'audio-worker.js'));
+  const w = worker = threads.join('sound', 'audio-worker.js');
   w.on('message', (m) => {
     if (m.error) { log('audio worker:', m.error); return; }
     if (m.mic) { mic = m.mic; restartIn = 2000; onMic(mic); return; }

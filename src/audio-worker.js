@@ -1,7 +1,7 @@
-// Microphone, per-program volume and what the bar's speaker icon shows, on a thread of its own (see sound-sessions.js).
+// Microphone, per-program volume and what the bar's speaker icon shows, not on the main thread (see sound-sessions.js, threads.js).
 //   in:  { id, cmd, args } | { watch: bool } | { meter: bool } | { every: ms } | { look: true } | 'stop'
 //   out: { id, result } | { mic } | { level } | { vol } | { error }
-const { parentPort } = require('worker_threads');
+const { parentPort } = require('./guest');
 const sound = require('./sound-sessions');
 const volume = require('./volume');
 const { levelOf, fall } = require('./mic-level');

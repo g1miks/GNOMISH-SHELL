@@ -1,6 +1,6 @@
-// Asks the receivers of the wireless mouse and headset for the charge, on a thread of its own: an answer
+// Asks the receivers of the wireless mouse and headset for the charge, not on the main thread (see threads.js): an answer
 // takes up to half a second to come (or never does), and the shell's main thread must not wait for it.
-const { parentPort, workerData } = require('worker_threads');
+const { parentPort, workerData } = require('./guest');
 const hid = require('./charge/hid');
 const bluetooth = require('./charge/bluetooth');
 const { makeWatch } = require('./charge/watch');

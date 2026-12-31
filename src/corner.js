@@ -27,4 +27,48 @@ function openOnLeft(bounds, all) {
   return all.some((d) => d.x < bounds.x && d.x + d.width >= bounds.x && d.y <= bounds.y && d.y + d.height > bounds.y);
 }
 
-module.exports = { pushedToCorner, openOnLeft };
+// Follows the pointer (looked at every 30 ms, see lookout.js): a push into the corner of a monitor counts once, and again
+// when the pointer has left it. The page of the bar is not always told that the pointer left (the overview closed under
+// it), so it is followed here.
+//   io: { at() -> { x, y } | null, put(x, y), held() -> a mouse button is down, now() }
+//   look([{ id, left, top, right, bottom, away: a game or video is on it, open: see openOnLeft }]) -> id | null
+const CORNER_PX = 3, PAUSE_MS = 600;
+function makeCornerWatch(io) {
+  let path = [];
+  let armed = false;
+  let firedAt = 0;
+  let hold = null; // just put into the corner: a move Windows was still working on can carry it off again
+  const fire = (mon) => {
+    if (!armed) return null;
+    armed = false;
+    if (io.now() - firedAt < PAUSE_MS) return null;
+    firedAt = io.now();
+    return mon.id;
+  };
+  function look(mons) {
+    const now = io.at();
+    const [a, b] = path;
+    path = now ? [b, now] : [];
+    if (!now) return null;
+    if (hold && io.now() > hold.until) hold = null;
+    if (hold && now.x < hold.left) { io.put(hold.left, hold.top); path = []; return null; }
+    if (a && b && now.x === b.x && now.y === b.y && now.x === a.x && now.y === a.y) return null; // at rest
+    let inside = null;
+    for (const mon of mons) {
+      if (mon.away) continue;
+      if (now.x >= mon.left && now.x < mon.left + CORNER_PX && now.y >= mon.top && now.y < mon.top + CORNER_PX) { inside = mon; break; }
+      if (!a || !b || !pushedToCorner(a, b, now, mon) || mon.open || io.held()) continue;
+      io.put(mon.left, mon.top);
+      hold = { left: mon.left, top: mon.top, until: io.now() + 300 };
+      path = [];
+      armed = true;
+      return fire(mon);
+    }
+    if (!inside) armed = true;
+    else if (!io.held()) return fire(inside); // not with something dragged into it
+    return null;
+  }
+  return { look, reset() { path = []; armed = false; } };
+}
+
+module.exports = { pushedToCorner, openOnLeft, makeCornerWatch };

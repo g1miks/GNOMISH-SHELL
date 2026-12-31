@@ -194,17 +194,16 @@ let catalog = [];
 // Icons are extracted once and kept on disk (userData/icon-cache.json), keyed by source path and,
 // for files, their modification time — so an updated app gets its new icon.
 const iconCache = new Map(); // cacheKey -> dataURL | null
-let iconCacheLoaded = false;
+let iconCacheLoad = null; // a promise
 let iconSaveTimer = null;
 const iconCacheFile = () => path.join(app.getPath('userData'), 'icon-cache-v2.json'); // v2: 160 px icons (v1 had 128 px thumbnails)
 
+// Read off this thread: a few megabytes from a disk that is busy with everything else starting held the shell up for 0.4 s.
 function loadIconCache() {
-  if (iconCacheLoaded) return;
-  iconCacheLoaded = true;
-  try {
-    const data = JSON.parse(fs.readFileSync(iconCacheFile(), 'utf8'));
-    for (const [k, v] of Object.entries(data)) iconCache.set(k, v);
-  } catch { /* first run */ }
+  iconCacheLoad ||= fsp.readFile(iconCacheFile(), 'utf8').then((text) => {
+    for (const [k, v] of Object.entries(JSON.parse(text))) iconCache.set(k, v);
+  }).catch(() => { /* first run */ });
+  return iconCacheLoad;
 }
 
 function saveIconCacheSoon() {
@@ -215,9 +214,9 @@ function saveIconCacheSoon() {
   }, 3000);
 }
 
-function iconKey(source) {
+async function iconKey(source) {
   if (source.startsWith('shell:')) return source;
-  try { return source + '|' + Math.round(fs.statSync(source).mtimeMs); } catch { return source; }
+  try { return source + '|' + Math.round((await fsp.stat(source)).mtimeMs); } catch { return source; }
 }
 
 // Apps the user hid from the grid (right-click → hide). Kept by id.
@@ -375,13 +374,13 @@ function getCatalog() { return catalog; }
 
 const iconPending = new Map(); // cacheKey -> Promise (one extraction per icon at a time)
 
-function iconFor(source) {
-  if (!source) return Promise.resolve(null);
-  loadIconCache();
-  const key = iconKey(source);
-  if (iconCache.has(key)) return Promise.resolve(iconCache.get(key));
+async function iconFor(source) {
+  if (!source) return null;
+  await loadIconCache();
+  const key = await iconKey(source);
+  if (iconCache.has(key)) return iconCache.get(key);
   // An update moved the program to another folder (Roblox, Discord): the picture it had, until the next scan finds it.
-  if (key === source) for (const [k, url] of iconCache) if (k.startsWith(source + '|')) return Promise.resolve(url);
+  if (key === source) for (const [k, url] of iconCache) if (k.startsWith(source + '|')) return url;
   if (iconPending.has(key)) return iconPending.get(key);
   const p = extractIcon(source).then((url) => {
     iconPending.delete(key);

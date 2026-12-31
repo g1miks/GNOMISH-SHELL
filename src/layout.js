@@ -1,17 +1,16 @@
 // The keyboard layout of the window in front, for the flag on the top bar.
 //
 // Windows keeps a layout for each thread and tells nobody else when it changes (Win+Space, Alt+Shift, or
-// another window coming forward), so it is looked at a few times a second: three calls that wait for nobody.
+// another window coming forward), so it is looked at a few times a second: three calls that wait for nobody. That is
+// done on another thread (lookout.js), which tells the main one (heard): there only state and next are asked for.
 const koffi = require('koffi');
 const user32 = koffi.load('user32.dll');
 const kernel32 = koffi.load('kernel32.dll');
 const imm32 = koffi.load('imm32.dll');
 
-const GUITHREADINFO = koffi.struct('LAY_GUITHREADINFO', {
-  cbSize: 'uint32', flags: 'uint32', active: 'intptr', focus: 'intptr', capture: 'intptr', menuOwner: 'intptr', moveSize: 'intptr', caret: 'intptr',
-  left: 'int32', top: 'int32', right: 'int32', bottom: 'int32',
-});
-const GetGUIThreadInfo = user32.func('bool __stdcall GetGUIThreadInfo(uint32 tid, _Inout_ LAY_GUITHREADINFO *info)');
+const INFO_SIZE = 72, INFO_ACTIVE = 8, INFO_FOCUS = 16; // GUITHREADINFO
+const info = Buffer.alloc(INFO_SIZE);
+const GetGUIThreadInfo = user32.func('bool __stdcall GetGUIThreadInfo(uint32 tid, void *info)');
 const GetForegroundWindow = user32.func('intptr __stdcall GetForegroundWindow()');
 const GetWindowThreadProcessId = user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr hwnd, void *pid)');
 const GetClassNameW = user32.func('int __stdcall GetClassNameW(intptr hwnd, void *buf, int n)');
@@ -24,8 +23,8 @@ const WM_INPUTLANGCHANGEREQUEST = 0x50;
 
 // The window that has the keyboard: in a Store app it is another thread's than the frame around it.
 function focused() {
-  const info = { cbSize: koffi.sizeof(GUITHREADINFO), flags: 0, active: 0, focus: 0, capture: 0, menuOwner: 0, moveSize: 0, caret: 0, left: 0, top: 0, right: 0, bottom: 0 };
-  return (GetGUIThreadInfo(0, info) && Number(info.focus || info.active)) || Number(GetForegroundWindow());
+  info.writeUInt32LE(INFO_SIZE, 0);
+  return (GetGUIThreadInfo(0, info) && Number(info.readBigInt64LE(INFO_FOCUS) || info.readBigInt64LE(INFO_ACTIVE))) || Number(GetForegroundWindow());
 }
 function isConsole(hwnd) {
   const buf = Buffer.alloc(64);
@@ -78,16 +77,18 @@ function look() {
     if (at < 0) return false;
     next = { list: known.map(locale), at };
   }
-  if (JSON.stringify(next) === JSON.stringify(shown)) return false;
+  if ((next && next.at) === (shown && shown.at) && String(next && next.list) === String(shown && shown.list)) return false;
   shown = next;
   return true;
 }
+function heard(state) { shown = state; }
 // The next layout for the window in front, as Win+Space does it.
 function next() {
+  known = handles();
   const hwnd = focused();
   if (!hwnd || known.length < 2) return false;
   const at = known.indexOf(current());
   return PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, known[(at + 1) % known.length]);
 }
 
-module.exports = { state, look, next, langId };
+module.exports = { state, look, heard, next, langId };

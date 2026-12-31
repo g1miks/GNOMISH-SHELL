@@ -44,13 +44,16 @@ syncHot();
 // ---- status icons
 // The icon shows how the machine reaches the internet: an Ethernet port for a cable, the Wi-Fi
 // fan for wireless (and anything else), crossed out when there is no connection. Windows says
-// which (main process: network.js); checked on connect/disconnect events and every few seconds,
-// the DOM is touched only when the answer changes.
+// which (main process: network.js, looked at every few seconds) and tells when that changes; asked on
+// connect/disconnect events as well. The DOM is touched only when the answer changes.
 let netKey = null;
 let netTitle = null;
-async function renderNet() {
+async function askNet() {
   let c = { kind: 'none', name: '' };
   try { c = await api.getNetwork(); } catch { /* keep "none" */ }
+  renderNet(c);
+}
+function renderNet(c) {
   const key = navigator.onLine === false && c.kind !== 'ethernet' ? 'none' : c.kind;
   const title = key === 'none' ? tr('netNone') : key === 'ethernet' ? tr('netCable', c.name) : key === 'wifi' ? tr('netWifi', c.name) : c.name;
   if (title !== netTitle) {
@@ -71,37 +74,41 @@ api.on('bar:open', (id) => window.open('topbar.html', 'bar ' + id));
 api.on('bar:away', (away) => {
   barAway = away;
   if (away) hideTip();
-  if (!away) renderNet();
+  if (!away) askNet();
 });
 // Diagnostics: for a few seconds after another app comes forward (a game starting, when the shell
-// used to stutter), the bar's frames are timed; a gap of a quarter second or more goes to the shell's
-// log. Nothing runs outside those few seconds.
-let frameWatchUntil = 0;
+// used to stutter), the bar is asked for a frame four times a second; one that comes a quarter second or
+// more late goes to the shell's log. (Asked for one after the other they kept the page and the graphics
+// card drawing at the monitor's full rate for 8 s after every switch of windows.)
+let frameWatchUntil = 0, frameWatch = null;
 api.on('frames:watch', (ms) => {
-  const running = frameWatchUntil > performance.now();
   frameWatchUntil = performance.now() + ms;
-  if (running || barAway) return;
-  let last = performance.now(), worst = 0, over = 0;
-  const step = (now) => {
-    const gap = now - last;
-    last = now;
-    if (!document.hidden && !barAway) {
-      if (gap > worst) worst = gap;
-      if (gap >= 250) over++;
-    }
-    if (now < frameWatchUntil && !barAway) requestAnimationFrame(step);
-    else {
-      console.log('frames watched: worst gap ' + Math.round(worst) + 'ms'); // the debug log only
+  if (frameWatch || barAway) return;
+  const EVERY = 250;
+  let due = performance.now() + EVERY, worst = 0, over = 0;
+  frameWatch = setInterval(() => {
+    const asked = due;
+    due = performance.now() + EVERY;
+    if (asked > frameWatchUntil || barAway) {
+      clearInterval(frameWatch);
+      frameWatch = null;
+      console.log('frames watched: worst delay ' + Math.round(worst) + 'ms'); // the debug log only
       if (worst >= 250) api.framesStalled({ worst: Math.round(worst), over });
+      return;
     }
-  };
-  requestAnimationFrame(step);
+    requestAnimationFrame((now) => {
+      if (document.hidden || barAway) return;
+      const late = now - asked;
+      if (late > worst) worst = late;
+      if (late >= 250) over++;
+    });
+  }, EVERY);
 });
-addEventListener('online', renderNet);
-addEventListener('offline', renderNet);
-addEventListener('language', renderNet);
-renderNet();
-setInterval(() => { if (!barAway) renderNet(); }, 3000);
+api.on('net:state', renderNet);
+addEventListener('online', askNet);
+addEventListener('offline', askNet);
+addEventListener('language', askNet);
+askNet();
 // Icons can be switched off one by one in Gnomish Center.
 const shown = (pref) => !window.PREFS || window.PREFS[pref] !== false;
 const syncNet = () => { $('#net').hidden = !shown('showNetwork'); };

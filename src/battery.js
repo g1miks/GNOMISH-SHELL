@@ -1,7 +1,6 @@
 // Charge of the wireless mouse and headset, for the top bar. battery-worker.js does the asking.
 const fs = require('fs');
-const path = require('path');
-const { Worker } = require('worker_threads');
+const threads = require('./threads');
 
 // GNOMISH_LOW_BATTERY: another limit, for tests.
 const FIXED = Number(process.env.GNOMISH_LOW_BATTERY) || 0;
@@ -23,7 +22,7 @@ function start(onState, log, file, onLow) {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* none yet */ }
   stopped = false;
-  worker = new Worker(path.join(__dirname, 'battery-worker.js'), { workerData: { saved } });
+  worker = threads.join('battery', 'battery-worker.js', { saved });
   worker.on('message', (m) => {
     if (m.error) { log('battery worker:', m.error); return; }
     state = m;

@@ -1,7 +1,7 @@
-// Asks Windows what is playing, on a thread of its own (see media-sessions.js), only while the calendar is open.
+// Asks Windows what is playing, not on the main thread (see media-sessions.js, threads.js), only while the calendar is open.
 //   in:  { watch: bool } | { id, cmd } | 'stop'
 //   out: { state } when it has changed, and at once after watch | { id, state } | { error }
-const { parentPort } = require('worker_threads');
+const { parentPort } = require('./guest');
 const sessions = require('./media-sessions');
 
 const LOOK_MS = 400;
@@ -56,7 +56,7 @@ function again() {
 }
 
 parentPort.on('message', (m) => {
-  if (m === 'stop') { watching = false; clearTimeout(timer); process.exit(); }
+  if (m === 'stop') { watching = false; clearTimeout(timer); parentPort.close(); return; }
   if ('watch' in m) {
     watching = m.watch;
     clearTimeout(timer);
