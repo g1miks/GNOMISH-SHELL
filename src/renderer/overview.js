@@ -153,6 +153,7 @@ function setMode(mode) {
     if (!state.pages.length) renderGrid();
     goPage(0);
     if (!body.classList.contains('pre-open')) animateGridPage();
+    farewellSoon(750); // once the icons have risen
   }
   state.selected = mode === 'search' ? 0 : -1;
   renderSelection();
@@ -831,7 +832,9 @@ function renderDash() {
     keys.add(key);
     const b = document.createElement('button');
     b.className = 'dash-item';
+    b.dataset.key = key;
     if (dashKeys && !dashKeys.has(key)) b.classList.add('appear');
+    if (e.app && removing.has(e.app.id)) b.classList.add('removing');
     if (e.wins.length) b.classList.add('running');
     if (e.wins.length > 1) b.classList.add('many');
     const slot = iconSlot(e.app ? e.app.id : null, e.name, e.app ? null : e.icon, px);
@@ -977,7 +980,8 @@ function appButton(a, px = GRID_ICON) {
   l.className = 'label';
   l.textContent = a.name;
   b.appendChild(l);
-  b.addEventListener('click', () => { launchEffect(b); api.launchApp(a.id); });
+  if (removing.has(a.id)) markRemoving(b, true);
+  b.addEventListener('click', () => { if (removing.has(a.id)) return; launchEffect(b); api.launchApp(a.id); });
   b.addEventListener('contextmenu', (ev) => {
     ev.preventDefault();
     appMenu(ev, a, winsForApp(a), a.name);
@@ -994,6 +998,7 @@ function renderGrid() {
   const rows = Math.max(2, Math.min(size.rows, Math.floor(areaH / cellH)));
   const per = cols * rows;
   state.cols = cols;
+  state.per = per;
   state.pages = [];
   for (let i = 0; i < state.catalog.length; i += per) state.pages.push(state.catalog.slice(i, i + per));
   const pages = $('#pages');
@@ -1024,6 +1029,7 @@ function goPage(i) {
   state.page = Math.max(0, Math.min(i, state.pages.length - 1));
   $('#pages').style.transform = `translateX(${-state.page * 100}vw)`;
   [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === state.page));
+  farewellSoon(400);
 }
 
 // Icons of the visible page rise in one after another (restarted on each entry into the grid).
@@ -1051,6 +1057,7 @@ function runSearch(raw) {
   if (state.mode !== 'search') setMode('search');
   const scored = [];
   for (const a of state.catalog) {
+    if (ghosts.has(a.id)) continue;
     const n = a.name.toLowerCase();
     let s = -1;
     if (n.startsWith(q)) s = 0;
@@ -1158,7 +1165,110 @@ function appMenu(ev, app, wins, name, icon) {
   // Closing asks the program, which may stay (in the tray, or with a question); this ends it.
   const ends = wins.filter((w) => w.canEnd);
   if (ends.length) items.push('sep', { label: tr('endTask'), danger: true, run: () => endTask(ends, name) });
+  if (app && !app.id.startsWith('builtin:') && !removing.has(app.id) && !ghosts.has(app.id)) {
+    if (!ends.length) items.push('sep');
+    items.push({ label: tr('uninstall'), danger: true, run: () => askUninstall(ev.clientX, ev.clientY, app, icon) });
+  }
   openMenu(ev.clientX, ev.clientY, items, icon);
+}
+
+// ================================================================ removing a program
+const removing = new Set(); // ids whose uninstaller works in silence
+const ghosts = new Map();   // removed while nobody looked: id -> { app, at }, in the list until the icon has gone before the user's eyes
+let crumbling = 0;          // how many are going right now: the list is not drawn anew meanwhile
+let reloadLater = false;
+let farewellTimer = null;
+
+// Says what is about to be removed by its own name: a shortcut may belong to a bigger program.
+async function askUninstall(x, y, app, icon) {
+  const u = await api.uninstaller(app.id);
+  if (!state.open) return;
+  const no = { label: tr('cancel'), run: () => {} };
+  openMenu(x, y, u ? [
+    { head: tr('uninstallAsk', u.name) }, ...(u.other ? [{ note: tr('uninstallOther', app.name) }] : []), { note: tr(u.quiet ? 'uninstallQuiet' : 'uninstallOpens') },
+    { label: tr('uninstallDo'), danger: true, run: () => api.uninstallApp(app.id) }, no,
+  ] : [{ head: app.name }, { note: tr('uninstallNone') }, { label: tr('sysApps'), run: () => api.system('open:apps') }, no], icon && icon.isConnected ? icon : null);
+}
+function markRemoving(el, on) {
+  el.classList.toggle('removing', on);
+  const l = el.querySelector('.label');
+  if (l) l.textContent = on ? tr('uninstalling') : (byId.get(el.dataset.id) || { name: l.textContent }).name;
+}
+const iconsOf = (id) => [...document.querySelectorAll('.app')].filter((el) => el.dataset.id === id).concat([...$('#dash-apps').children].filter((el) => el.dataset.key === id));
+const inSight = (el) => el.closest('#dash') || (state.mode === 'search' ? el.closest('#results-list') : state.mode === 'apps' && el.parentElement === $('#pages').children[state.page]);
+api.on('apps:removing', ({ id, on }) => {
+  if (on) removing.add(id); else removing.delete(id);
+  iconsOf(id).forEach((el) => markRemoving(el, on));
+});
+api.on('apps:removed', (ids) => {
+  for (const id of ids) {
+    removing.delete(id);
+    const at = state.catalog.findIndex((a) => a.id === id);
+    if (at >= 0) ghosts.set(id, { app: state.catalog[at], at });
+  }
+  farewell();
+});
+function farewellSoon(ms) {
+  if (!ghosts.size) return;
+  clearTimeout(farewellTimer);
+  farewellTimer = setTimeout(farewell, ms);
+}
+function farewell() {
+  if (!state.open || body.classList.contains('pre-open')) return; // it waits for the next opening
+  for (const id of [...ghosts.keys()]) {
+    const els = iconsOf(id).filter(inSight);
+    if (els.length) goodbye(id, els);
+  }
+}
+async function goodbye(id, els) {
+  ghosts.delete(id);
+  crumbling++;
+  try {
+    for (const el of els) { markRemoving(el, false); el.classList.add('gone'); el.classList.remove('selected'); }
+    if (!reduceMotion.matches) await Promise.all(els.map((el) => el.querySelector('img, .fallback')).filter(Boolean).map((ic) => crumble(ic, () => state.open)));
+  } finally {
+    crumbling--;
+    dropApp(id);
+    if (!crumbling && reloadLater) { reloadLater = false; loadApps(); }
+  }
+}
+// Takes one app out of the page as it stands, and the others close the gap: nothing else is drawn anew.
+function dropApp(id) {
+  const keyOf = (el) => el.dataset.key || el.dataset.id;
+  const shown = () => [...(state.mode === 'search' ? $('#results-list').children : state.mode === 'apps' ? $('#pages').children[state.page]?.children || [] : [])];
+  const animate = state.open && !reduceMotion.matches;
+  const placesOf = (els) => new Map(animate ? els.map((el) => [keyOf(el), el.getBoundingClientRect()]) : []);
+  const before = placesOf(shown()), dashBefore = placesOf([...$('#dash-apps').children]);
+
+  const app = byId.get(id);
+  state.catalog = state.catalog.filter((a) => a.id !== id);
+  state.favorites = state.favorites.filter((x) => x !== id);
+  state.results = state.results.filter((a) => a.id !== id);
+  byId.delete(id);
+  if (app && app.exe && byExe.get(app.exe.toLowerCase()) === app) byExe.delete(app.exe.toLowerCase());
+  matchers.clear();
+  const pages = [...$('#pages').children];
+  let p = pages.findIndex((page) => [...page.children].some((el) => el.dataset.id === id));
+  iconsOf(id).forEach((el) => el.remove());
+  if (p >= 0) {
+    for (; p < pages.length - 1; p++) pages[p].appendChild(pages[p + 1].firstElementChild); // the first of the next page moves up
+    state.pages = [];
+    for (let i = 0; i < state.catalog.length; i += state.per) state.pages.push(state.catalog.slice(i, i + state.per));
+    if (pages.length > 1 && state.pages.length < pages.length) {
+      pages.at(-1).remove();
+      if (state.pages.length > 1) $('#dots').lastElementChild.remove(); else $('#dots').textContent = '';
+      goPage(Math.min(state.page, state.pages.length - 1));
+    }
+  }
+  renderDash();
+  if (state.mode !== 'windows') { state.selected = state.mode === 'search' ? 0 : -1; renderSelection(); }
+
+  const glide = (els, was) => els.map((el) => [el, was.get(keyOf(el)), el.getBoundingClientRect()]).forEach(([el, a, b], i) => {
+    if (!a) { el.animate({ opacity: [0, 1], scale: ['0.8', '1'] }, { duration: 300, easing: 'ease-out' }); return; }
+    if (Math.abs(a.left - b.left) + Math.abs(a.top - b.top) < 0.5) return;
+    el.animate({ translate: [`${a.left - b.left}px ${a.top - b.top}px`, '0px 0px'] }, { duration: 460, easing: 'cubic-bezier(0.25, 1.15, 0.4, 1)', delay: Math.min(i * 8, 120), fill: 'backwards' });
+  });
+  if (animate) { glide(shown(), before); glide([...$('#dash-apps').children], dashBefore); }
 }
 
 // items: { label, run, danger } | { label, sub: items } | { head } | { note } | 'sep'
@@ -1809,6 +1919,7 @@ try { new PerformanceObserver((l) => l.getEntries().forEach((e) => console.log(`
 // timer makes sure the overview never stays stuck in its start state.
 api.on('overview:shown', () => {
   sampleFrames('open');
+  farewellSoon(750); // of a program on the dock that went while the overview was closed
   const run = pendingStart;
   pendingStart = null;
   if (!run) return;
@@ -1868,7 +1979,11 @@ api.on('overview:close', ({ target, instant } = {}) => {
 });
 
 async function loadApps() {
-  state.catalog = await api.listApps();
+  if (crumbling) { reloadLater = true; return; }
+  const list = await api.listApps();
+  if (crumbling) { reloadLater = true; return; }
+  for (const [id, g] of ghosts) if (list.some((a) => a.id === id)) ghosts.delete(id); else list.splice(Math.min(g.at, list.length), 0, g.app); // installed again, or still to be seen off
+  state.catalog = list;
   state.favorites = await api.getFavorites();
   byId.clear(); byExe.clear(); matchers.clear();
   for (const a of state.catalog) {

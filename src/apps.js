@@ -260,6 +260,25 @@ async function pickIconSources(list) {
   await Promise.all([work(), work(), work()]); // a few at a time: all at once came back in one long burst
 }
 
+// What uninstall.js needs to know about an entry: a shortcut's target and arguments are read when they are asked for.
+async function details(id) {
+  const a = catalog.find((x) => x.id === id);
+  if (!a || id.startsWith('builtin:')) return null;
+  return { target: a.exe || '', ...(id.startsWith('lnk:') ? await readShortcut(a.launch) : {}), id, name: a.name, aumid: a.aumid };
+}
+// A removed program: out of the list at once. A link to it that its uninstaller left (Steam leaves those on the
+// desktop) goes to the recycle bin, or the program would be back in the list with the next scan.
+async function forget(ids) {
+  const gone = rawCatalog.filter((a) => ids.includes(a.id));
+  rawCatalog = rawCatalog.filter((a) => !ids.includes(a.id));
+  applyHidden();
+  saveCatalogCache();
+  for (const id of gone.flatMap((a) => [a.id, ...a.aliases]).filter((x) => x.startsWith('lnk:'))) {
+    const s = await exists(id.slice(4)) && await readShortcut(id.slice(4));
+    if (s && (s.scheme || !(await exists(s.target)))) await shell.trashItem(s.file).catch(() => {}); // everyone's desktop may refuse
+  }
+}
+
 // The last scan is kept on disk, so at startup the grid and dash fill at once from it and the
 // (slow on a cold boot: PowerShell, icon checks) rescan runs later in the background.
 const catalogCacheFile = () => path.join(app.getPath('userData'), 'catalog-cache.json');
@@ -483,4 +502,4 @@ function saveFavorites(ids) {
   } catch (e) { console.error('cannot save favorites', e); }
 }
 
-module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, hideApp, iconFor, iconAt, programIcon, launch, loadFavorites, saveFavorites };
+module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, details, forget, hideApp, iconFor, iconAt, programIcon, launch, loadFavorites, saveFavorites };

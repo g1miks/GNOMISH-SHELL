@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('shellApi', {
   switcherCancel: () => ipcRenderer.send('switcher:cancel'),
   listApps: invoke('apps:list'),
   hideApp: invoke('apps:hide'),
+  uninstaller: invoke('apps:uninstaller'),
+  uninstallApp: invoke('apps:uninstall'),
   appIcon: invoke('apps:icon'),
   launchApp: invoke('apps:launch'),
   getFavorites: invoke('favorites:get'),
@@ -78,7 +80,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   framesStalled: (info) => ipcRenderer.send('diag:frames', info),
   on: (channel, fn) => {
     const allowed = ['bar:away', 'bar:open', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
-      'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
+      'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'apps:removing', 'apps:removed', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
       'battery:state', 'layout:state', 'mic:state', 'mic:level', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
       'desks:state', 'overview:desks', 'overview:step', 'overview:front',
       'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:shutting', 'switcher:remove', 'switcher:close'];

@@ -90,6 +90,23 @@ function makePopupWindow(hwnd) {
 }
 const SHAppBarMessage = shell32.func('uintptr __stdcall SHAppBarMessage(uint32 msg, _Inout_ APPBARDATA *data)');
 const ShellExecuteW = shell32.func('intptr __stdcall ShellExecuteW(intptr hwnd, str16 op, str16 file, str16 params, str16 dir, int show)');
+const SHELLEXECUTEINFOW = koffi.struct('SHELLEXECUTEINFOW', {
+  cbSize: 'uint32', fMask: 'uint32', hwnd: 'intptr', verb: 'str16', file: 'str16', params: 'str16', dir: 'str16', nShow: 'int32', hInstApp: 'intptr',
+  idList: 'intptr', cls: 'str16', hkeyClass: 'intptr', hotKey: 'uint32', icon: 'intptr', process: 'intptr',
+});
+const ShellExecuteExW = shell32.func('bool __stdcall ShellExecuteExW(_Inout_ SHELLEXECUTEINFOW *info)');
+const WaitForSingleObject = kernel32.func('uint32 __stdcall WaitForSingleObject(intptr h, uint32 ms)');
+// Starts a program to be followed -> { running(), close() }, or null when it did not start (or the user said no to
+// Windows' question). Not waited for on this thread: Windows answers only once the user has.
+function startProgram(file, params = '') {
+  const NOCLOSEPROCESS = 0x40, NOASYNC = 0x100, NO_UI = 0x400, TIMEOUT = 0x102;
+  const info = { cbSize: koffi.sizeof(SHELLEXECUTEINFOW), fMask: NOCLOSEPROCESS | NOASYNC | NO_UI, hwnd: 0, verb: 'open', file, params, dir: null, nShow: 1, hInstApp: 0, idList: 0, cls: null, hkeyClass: 0, hotKey: 0, icon: 0, process: 0 };
+  return new Promise((r) => ShellExecuteExW.async(info, (e, ok) => {
+    if (e || !ok) return r(null);
+    let h = info.process;
+    r({ running: () => !!h && WaitForSingleObject(h, 0) === TIMEOUT, close: () => { if (h) CloseHandle(h); h = 0; } });
+  }));
+}
 
 const GW_OWNER = 4;
 const GWL_STYLE = -16;
@@ -959,6 +976,41 @@ function setDarkMode(dark) {
   return ok.every(Boolean);
 }
 
+// ---- the installed programs, as Windows itself lists them
+const RegOpenKeyExW = advapi32.func('int32 __stdcall RegOpenKeyExW(uintptr key, str16 sub, uint32 options, uint32 access, _Out_ uintptr *out)');
+const RegCloseKey = advapi32.func('int32 __stdcall RegCloseKey(uintptr key)');
+const RegEnumKeyExW = advapi32.func('int32 __stdcall RegEnumKeyExW(uintptr key, uint32 index, void *name, _Inout_ uint32 *size, void *reserved, void *cls, void *clsSize, void *time)');
+const RegGetText = advapi32.func('int32 __stdcall RegGetValueW(uintptr key, str16 sub, str16 name, uint32 flags, void *type, void *data, _Inout_ uint32 *size)');
+const HKLM = 0x80000002, KEY_READ = 0x20019, RRF_RT_REG_SZ = 2;
+const UNINSTALL = 'Microsoft\\Windows\\CurrentVersion\\Uninstall';
+const PROGRAM_LISTS = [[HKCU, 'Software\\' + UNINSTALL], [HKLM, 'Software\\' + UNINSTALL], [HKLM, 'Software\\WOW6432Node\\' + UNINSTALL]];
+// -> [{ key, path, name, command, quietCommand, location, icon }], without the parts of Windows and of other programs
+function installedPrograms() {
+  const out = [], buf = Buffer.alloc(8192);
+  for (const [root, sub] of PROGRAM_LISTS) {
+    const h = [0];
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ, h)) continue;
+    const text = (key, name) => { const n = [buf.length]; return RegGetText(h[0], key, name, RRF_RT_REG_SZ, null, buf, n) ? '' : buf.toString('utf16le', 0, Math.max(0, n[0] - 2)); };
+    const flag = (key, name) => { const v = [0]; return RegGetValueW(h[0], key, name, RRF_RT_REG_DWORD, null, v, [4]) === 0 && v[0] === 1; };
+    try {
+      for (let i = 0; ; i++) {
+        const n = [buf.length / 2];
+        if (RegEnumKeyExW(h[0], i, buf, n, null, null, null, null)) break;
+        const key = buf.toString('utf16le', 0, n[0] * 2), name = text(key, 'DisplayName').trim(), command = name && text(key, 'UninstallString');
+        if (!command || flag(key, 'SystemComponent') || flag(key, 'NoRemove') || text(key, 'ParentKeyName')) continue;
+        out.push({ key, path: [root, sub + '\\' + key], name, command, quietCommand: text(key, 'QuietUninstallString'), location: text(key, 'InstallLocation'), icon: text(key, 'DisplayIcon') });
+      }
+    } finally { RegCloseKey(h[0]); }
+  }
+  return out;
+}
+function registryKeyExists([root, sub]) {
+  const h = [0];
+  if (RegOpenKeyExW(root, sub, 0, KEY_READ, h)) return false;
+  RegCloseKey(h[0]);
+  return true;
+}
+
 // ---- Icons straight from the resources of an .exe / .dll / .ico, at the biggest size they have
 // (PrivateExtractIcons picks the largest image up to the requested size; 256 is the maximum).
 const ICONINFO_T = koffi.struct('ICONINFO_T', { fIcon: 'int32', xHotspot: 'uint32', yHotspot: 'uint32', hbmMask: 'intptr', hbmColor: 'intptr' });
@@ -1341,6 +1393,9 @@ module.exports = {
   flattenWindow,
   makePopupWindow,
   isWindow: (h) => IsWindow(h),
+  installedPrograms,
+  registryKeyExists,
+  startProgram,
   foregroundWindow,
   guardWinKey,
   outranksUs,

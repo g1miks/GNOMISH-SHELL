@@ -16,6 +16,7 @@ const wifi = require('./wifi');
 const battery = require('./battery');
 const notice = require('./notice');
 const processes = require('./processes');
+const uninstall = require('./uninstall');
 const media = require('./media');
 const notifications = require('./notifications');
 const recorder = require('./recorder');
@@ -1636,6 +1637,43 @@ ipcMain.handle('apps:hide', (_e, id) => {
   apps.saveFavorites(favorites);
   overview && overview.webContents.send('apps:ready'); // renderer reloads the list
 });
+// Removing a program (uninstall.js). A quiet uninstaller works while the overview stays open; one with a window of
+// its own gets the screen, and the icon then goes before the user's eyes the next time the app list is opened.
+const removals = new Map(); // app id -> { name, gone, told }: under way
+const tellApps = (channel, data) => { if (!quitting && alive(overview)) overview.webContents.send(channel, data); };
+// Once: the page sees the icons off.
+function tellRemoved(job, ids) {
+  if (!job.told) tellApps('apps:removed', ids);
+  job.told = true;
+}
+ipcMain.handle('apps:uninstaller', async (_e, id) => {
+  const app = await apps.details(id), plan = app && uninstall.find(app);
+  return plan ? { name: plan.name, other: !!plan.other, quiet: plan.quiet } : null;
+});
+ipcMain.handle('apps:uninstall', async (_e, id) => {
+  const entry = !removals.has(id) && await apps.details(id), plan = entry && uninstall.find(entry);
+  if (!plan) return;
+  const job = { name: entry.name, gone: false, told: false };
+  removals.set(id, job);
+  if (plan.quiet) tellApps('apps:removing', { id, on: true }); else await hideOverview({ restore: false });
+  slog('uninstall:', plan.store ? 'store app' : plan.quiet ? 'quiet' : 'asks');
+  let end = 'stays';
+  try { end = await uninstall.run(plan, () => job.gone); } catch (e) { slog('uninstall:', (e && e.stack) || String(e)); } finally { removals.delete(id); }
+  slog('uninstall:', end);
+  if (quitting) return;
+  if (end === 'gone') {
+    // One package of the Store may hold several apps.
+    const ids = plan.store ? apps.getCatalog().filter((a) => a.id === id || uninstall.familyOf(a.aumid).join('_') === plan.store.family).map((a) => a.id) : [id];
+    tellRemoved(job, ids);
+    favorites = favorites.filter((x) => !ids.includes(x));
+    apps.saveFavorites(favorites);
+    await apps.forget(ids);
+    rescanSoon(CATALOG_RESCAN_DELAY);
+  } else {
+    if (plan.quiet) tellApps('apps:removing', { id, on: false });
+    if (plan.quiet && end === 'stays') notice.show(overviewBar().bounds(), { icon: 'alert', title: tr('uninstallFailed', entry.name), text: tr('uninstallWhy') }, baseWindowOptions);
+  }
+});
 ipcMain.handle('apps:icon', (_e, id, px) => {
   const a = apps.getCatalog().find((x) => x.id === id);
   return a ? apps.iconAt(a.iconSource, Math.min(256, Math.max(16, Math.round(Number(px) || 72)))) : null;
@@ -2326,6 +2364,9 @@ async function rescanCatalog() {
     const changed = await apps.refreshCatalog();
     dlog('catalog rescan', (Date.now() - t0) + 'ms', 'changed=' + changed);
     if (!apps.storeAnswered() && ++storeTries < 4) rescanSoon(60000);
+    // An uninstaller at work took the shortcut away already. The page hears of it before it gets the new list, or the
+    // icon would be gone without its farewell.
+    for (const [id, job] of removals) if (!apps.getCatalog().some((a) => a.id === id || a.name === job.name)) { job.gone = true; tellRemoved(job, [id]); }
     if (!changed || quitting) return;
     favorites = apps.loadFavorites();
     alive(overview) && overview.webContents.send('apps:ready');
