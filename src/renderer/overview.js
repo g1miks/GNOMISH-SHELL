@@ -1091,6 +1091,7 @@ function runSearch(raw) {
   const q = raw.trim().toLowerCase();
   if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
   if (state.mode !== 'search') setMode('search');
+  if (inWindows) return offerWindows();
   const scored = [];
   for (const a of state.catalog) {
     if (ghosts.has(a.id)) continue;
@@ -1120,14 +1121,49 @@ function runSearch(raw) {
 }
 let prevResultIds = [];
 $('#search-input').addEventListener('input', (e) => runSearch(e.target.value));
-$('#search-icon').innerHTML = ICONS.search;
-// Windows' own search, for what is not an app: settings, documents, the web. It takes over what was typed.
-const winSearch = $('#search-windows');
-winSearch.innerHTML = ICONS.searchWindows;
-winSearch.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
-winSearch.addEventListener('mouseenter', () => showTooltip(winSearch, tr('searchWindows')));
-winSearch.addEventListener('mouseleave', hideTooltip);
-winSearch.addEventListener('click', (e) => { e.preventDefault(); hideTooltip(); api.system('open:search', $('#search-input').value.trim()); });
+
+// The magnifier switches between the apps and Windows' own search, for settings and documents. That one opens in its own
+// window with what was typed; here there is only the tile that leads to it (Enter). Each opening starts with the apps.
+const searchIcon = $('#search-icon');
+searchIcon.innerHTML = ICONS.search + ICONS.searchWindows;
+let inWindows = false;
+function searchIn(windows) {
+  const input = $('#search-input');
+  inWindows = windows;
+  body.classList.toggle('search-windows', windows);
+  input.dataset.tPlaceholder = windows ? 'searchWindows' : 'typeToSearch';
+  input.placeholder = tr(input.dataset.tPlaceholder);
+  searchIcon.dataset.tLabel = windows ? 'searchApps' : 'searchWindows'; // what a click does
+  searchIcon.setAttribute('aria-label', tr(searchIcon.dataset.tLabel));
+}
+function offerWindows() {
+  const list = $('#results-list');
+  prevResultIds = [];
+  state.results = [];
+  if (!list.querySelector('.to-windows')) {
+    const b = document.createElement('button');
+    b.className = 'app to-windows';
+    b.innerHTML = `<span class="ic">${ICONS.searchWindows}</span><span class="label"></span>`;
+    b.lastChild.textContent = tr('findInWindows');
+    b.addEventListener('click', () => api.system('open:search', $('#search-input').value.trim()));
+    list.replaceChildren(b);
+    comeIn(b, 'translateY(10px) scale(0.92)', 300, 0);
+  }
+  $('#results').classList.remove('empty');
+  state.selected = 0;
+  renderSelection();
+}
+searchIcon.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+searchIcon.addEventListener('mouseenter', () => showTooltip(searchIcon, tr(searchIcon.dataset.tLabel)));
+searchIcon.addEventListener('mouseleave', hideTooltip);
+searchIcon.addEventListener('click', (e) => {
+  e.preventDefault();
+  hideTooltip();
+  searchIn(!inWindows);
+  const input = $('#search-input');
+  if (input.value.trim()) runSearch(input.value);
+  input.focus();
+});
 
 // ================================================================ keyboard selection
 function selectable() {
@@ -1856,6 +1892,7 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
   wallpaperPlay();
   const input = $('#search-input');
   input.value = '';
+  searchIn(false);
   prevResultIds = [];
   applyGeometry();
   if (relaid) renderGrid();
