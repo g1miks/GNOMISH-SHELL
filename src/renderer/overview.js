@@ -130,14 +130,23 @@ function applyGeometry() {
   if (typeof layoutStill === 'function') layoutStill();
 }
 
+// Over the app list the workspace on screen and its neighbours stand in the middle as one row: at either end of it there
+// is a neighbour on one side only, and the card moves half a step to the other. slid: seen from the one before (slideTo).
+function smallTransform(id, slid = 0) {
+  const { big, small } = geom;
+  const ids = state.desks ? state.desks.ids : [id], at = ids.indexOf(id);
+  const lean = (at > 0 ? 1 : 0) - (at < ids.length - 1 ? 1 : 0);
+  const x = small.x - big.x + (lean / 2 - slid) * (small.w + SIDE_GAP * small.s);
+  return `translate(${x}px, ${small.y}px) scale(${small.s})`;
+}
 function setWorkspaceTransform(kind) {
   const ws = $('#workspace');
-  const { big, small } = geom;
+  const { big } = geom;
   if (kind === 'full') {
     const k = geom.W / big.w;
     ws.style.transform = `translate(${-big.x}px, ${-geom.stageTop}px) scale(${k})`;
   } else if (kind === 'small') {
-    ws.style.transform = `translate(${small.x - big.x}px, ${small.y}px) scale(${small.s})`;
+    ws.style.transform = smallTransform(state.desks && state.desks.current);
   } else {
     ws.style.transform = 'none';
   }
@@ -422,11 +431,9 @@ function arrived(d) {
   }
   const other = !d.desks !== !state.desks;
   take(d);
-  if (other) {
-    applyGeometry();
-    if (state.open && !body.classList.contains('pre-open')) setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
-    renderGrid();
-  }
+  if (other) { applyGeometry(); renderGrid(); }
+  // With one more or one less the row over the app list stands elsewhere.
+  if ((other || state.mode === 'apps') && state.open && !body.classList.contains('pre-open')) setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
   renderWindows();
   renderDesks();
   renderDash();
@@ -575,7 +582,7 @@ async function slideTo(id, ask = true) {
     },
   };
   renderStrip();
-  $('#workspace').style.transform = `translate(${-dir * (geom.big.w + SIDE_GAP)}px, 0px)`;
+  $('#workspace').style.transform = state.mode === 'apps' ? smallTransform(id, dir) : `translate(${-dir * (geom.big.w + SIDE_GAP)}px, 0px)`;
   setTimeout(s.land, SLIDE_MS);
   const answer = ask ? await api.goDesk(id).catch(() => null) : null;
   await landing;
