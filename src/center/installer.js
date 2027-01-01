@@ -278,6 +278,36 @@ const registerVersion = (version) => run('reg.exe', ['add', REG_KEY, '/v', 'Disp
 // ---------------------------------------------------------------- install
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A folder can be held for a moment: a program sits in it, or an antivirus is still looking through its files.
+const HELD = ['EBUSY', 'EPERM', 'EACCES'];
+async function rename(from, to, tries) {
+  for (let i = 1; ; i++) {
+    try { return await fsp.rename(from, to); } catch (e) { if (i >= tries || !HELD.includes(e.code)) throw e; }
+    await sleep(300);
+  }
+}
+// The new copy takes the place of the old one whole: a failed copy never leaves a half-installed shell behind, and
+// when the new one cannot be moved there, the old one comes back.
+// Windows refuses to rename a folder some program sits in (say, a browser opened from it, whose
+// working folder it then is): the new files are then copied over the old ones instead.
+async function swapIn(staging, dir, tries = 20) {
+  const old = dir + '.old';
+  await fsp.rm(old, { recursive: true, force: true });
+  await fsp.mkdir(path.dirname(dir), { recursive: true });
+  let moved = !fs.existsSync(dir);
+  if (!moved) try { await rename(dir, old, 4); moved = true; } catch (e) { if (!HELD.includes(e.code)) throw e; }
+  if (!moved) {
+    await fsp.cp(staging, dir, { recursive: true, force: true });
+    fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
+    return;
+  }
+  try { await rename(staging, dir, tries); } catch (e) {
+    if (fs.existsSync(old)) await rename(old, dir, 4).catch(() => {});
+    throw e;
+  }
+  fsp.rm(old, { recursive: true, force: true }).catch(() => {});
+}
+
 // opts: { desktop, autostart, launch, lang }. progress({ step, fraction, detail }) as it goes; steps:
 // stop, copy, shortcuts, register, autostart, launch.
 async function install(opts, progress) {
@@ -311,26 +341,7 @@ async function install(opts, progress) {
       progress({ step: 'copy', fraction: total ? done / total : 1, detail: path.basename(it.to) });
     }
   }
-  // Swap in the new copy whole: a failed copy never leaves a half-installed shell behind.
-  // Windows refuses to rename a folder some program sits in (say, a browser opened from it, whose
-  // working folder it then is): the new files are then copied over the old ones instead.
-  const old = p.dir + '.old';
-  await fsp.rm(old, { recursive: true, force: true });
-  await fsp.mkdir(path.dirname(p.dir), { recursive: true });
-  let moved = !fs.existsSync(p.dir);
-  for (let i = 0; i < 4 && !moved; i++) {
-    try { await fsp.rename(p.dir, old); moved = true; } catch (e) {
-      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
-      await sleep(300);
-    }
-  }
-  if (moved) {
-    await fsp.rename(staging, p.dir);
-    fsp.rm(old, { recursive: true, force: true }).catch(() => {});
-  } else {
-    await fsp.cp(staging, p.dir, { recursive: true, force: true });
-    fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
-  }
+  await swapIn(staging, p.dir);
   progress({ step: 'copy', fraction: 1, detail: '' });
 
   progress({ step: 'shortcuts', fraction: 0 });
@@ -424,4 +435,5 @@ async function uninstall(opts, progress) {
 module.exports = {
   SANDBOX, AUMID, paths, installed, runningInstalled, sourceVersion, shellRunning, stopShells, launchShell,
   autostartEnabled, setAutostart, desktopShortcut, install, uninstall, registerVersion,
+  swapIn, // for the tests
 };
