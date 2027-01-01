@@ -10,6 +10,8 @@ let watching = false;
 let seq = 0;
 let onMic = () => {};
 let onVol = () => {};
+let onLevel = () => {};
+let following = false;
 let vol;                  // undefined: not known yet; null: no device; { on }
 let lookTimer = null;
 let restartIn = 2000;
@@ -23,6 +25,7 @@ function start() {
     if (m.error) { log('audio worker:', m.error); return; }
     if (m.mic) { mic = m.mic; restartIn = 2000; onMic(mic); return; }
     if ('vol' in m) { vol = m.vol; onVol(vol); return; }
+    if ('level' in m) { if (following) onLevel(m.level); return; }
     settle(m.id, m.result);
   });
   w.on('error', (e) => log('audio worker failed:', (e && e.stack) || String(e)));
@@ -35,6 +38,7 @@ function start() {
     restartIn = Math.min(restartIn * 2, 10 * 60000);
   });
   if (watching) w.postMessage({ watch: true });
+  if (following) w.postMessage({ follow: true });
 }
 function settle(id, result) {
   const p = pending.get(id);
@@ -54,7 +58,13 @@ function call(cmd, ...args) {
 }
 
 // onMic({ available, muted, users }) and onVol(null | { on }) whenever that changes, while watched.
-function init(listener, logFn, volListener) { onMic = listener; log = logFn; onVol = volListener; watch(true); }
+function init(listener, logFn, volListener, levelListener) { onMic = listener; log = logFn; onVol = volListener; onLevel = levelListener; watch(true); }
+// While the slider is on screen: onLevel(null | { level, muted }) each time it changes, whoever changed it.
+function follow(on) {
+  if (on === following) return;
+  following = on;
+  if (worker) worker.postMessage({ follow: on }); else if (on) start();
+}
 // The shell itself has just changed the volume: the bar follows without waiting for the next look.
 function lookSoon() {
   if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = null; if (worker && watching) worker.postMessage({ look: true }); }, 60);
@@ -65,10 +75,10 @@ function watch(on) {
   watching = on;
   if (worker) worker.postMessage({ watch: on }); else if (on) start();
 }
-function stop() { watching = false; if (worker) worker.postMessage('stop'); }
+function stop() { watching = following = false; if (worker) worker.postMessage('stop'); }
 
 module.exports = {
-  init, watch, stop, lookSoon,
+  init, watch, follow, stop, lookSoon,
   vol: () => vol,
   mic: () => mic,
   micState: () => call('micState'),

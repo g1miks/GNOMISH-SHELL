@@ -1528,6 +1528,7 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   }
   const ready = rendererReady();
   popover.webContents.send('popover:show', { kind, taskbarHidden, darkStyle, focusOnHover: settings.focusOnHover, volume: health.timed('volume', volume.getVolume), wifi: kind === 'quick' && network.hasWifi(), media: kind === 'calendar' ? mediaForPage() : null, notifications: kind === 'calendar' ? notifState : null, token: ready.token });
+  audio.follow(kind === 'quick');
   await ready.promise;
   if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
   popover.show();
@@ -1545,6 +1546,7 @@ function closePopover({ restore = true, animate = true } = {}) {
   popoverOpening = false;
   watchMedia(false);
   watchNotifications(false);
+  audio.follow(false);
   const gen = ++popoverGen;
   toBars('popover:state', null);
   if (restore) {
@@ -2467,7 +2469,7 @@ app.whenReady().then(async () => {
     wifi.init(slog);
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
-    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); });
+    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); }, (v) => { if (popoverKind === 'quick' && alive(popover)) popover.webContents.send('popover:volume', v); });
     slog('overview and popover created at +' + Math.round(process.uptime() * 1000) + 'ms');
   };
   topbar.once('ready-to-show', () => { topbarShown = true; setTimeout(createRest, 0); startUpdates(); });

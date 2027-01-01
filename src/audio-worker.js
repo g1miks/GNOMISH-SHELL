@@ -1,13 +1,15 @@
 // Microphone, per-program volume and what the bar's speaker icon shows, not on the main thread (see sound-sessions.js, threads.js).
-//   in:  { id, cmd, args } | { watch: bool } | { look: true } | 'stop'
-//   out: { id, result } | { mic } | { vol } | { error }
+//   in:  { id, cmd, args } | { watch: bool } | { look: true } | { follow: bool } | 'stop'
+//   out: { id, result } | { mic } | { vol } | { level } | { error }
 const { parentPort } = require('./guest');
 const sound = require('./sound-sessions');
 const volume = require('./volume');
 
 const LOOK_MS = 1500;  // how often to see who uses the microphone, and whether the sound is on (some ms each time)
 const AGAIN_MS = 30000; // after a failure: Windows' sound service may be restarting
+const FOLLOW_MS = 120; // while the slider is on screen: the knob of a keyboard turns it as well
 let timer = null;
+let following = null;
 let sent = '';
 let sentVol = '';
 let lastError = '';
@@ -34,9 +36,23 @@ function watch(on) {
   timer = setTimeout(watch, next, true);
 }
 
+function follow(on) {
+  clearInterval(following);
+  following = null;
+  if (!on) return;
+  let last = null; // the first look is told as well: it may have changed since the menu asked
+  following = setInterval(() => {
+    let v = null;
+    try { v = volume.getVolume(); } catch { return; }
+    const text = JSON.stringify(v);
+    if (text !== last) { last = text; parentPort.postMessage({ level: v }); }
+  }, FOLLOW_MS);
+}
+
 parentPort.on('message', (m) => {
-  if (m === 'stop') { watch(false); parentPort.close(); return; }
+  if (m === 'stop') { watch(false); follow(false); parentPort.close(); return; }
   if ('watch' in m) { watch(m.watch); return; }
+  if ('follow' in m) { follow(m.follow); return; }
   if (m.look) { if (timer) watch(true); return; }
   let result = null;
   try {

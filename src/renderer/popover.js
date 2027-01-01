@@ -378,9 +378,22 @@ function renderVolume() {
   $('#am-mute .i').innerHTML = v.muted ? ICONS.volume : ICONS.volumeMute;
   $('#am-mute .label').textContent = tr(v.muted ? 'unmute' : 'mute');
 }
+// Turned elsewhere (the knob of a keyboard, another program): the slider goes along. Not under the user's own hand, where
+// what comes back is a moment old.
+const OWN_MS = 400;
+let touchedAt = -Infinity, heardTimer = null;
+function volumeHeard(v) {
+  clearTimeout(heardTimer);
+  const wait = slider.matches(':active') ? OWN_MS : touchedAt + OWN_MS - performance.now();
+  if (wait > 0) { heardTimer = setTimeout(volumeHeard, wait, v); return; }
+  state.volume = v;
+  renderVolume();
+}
+api.on('popover:volume', volumeHeard);
 // At most one update per frame while dragging.
 let volQueued = false;
 slider.addEventListener('input', () => {
+  touchedAt = performance.now();
   const pct = Number(slider.value);
   state.volume = { ...state.volume, level: pct / 100 };
   if (state.volume.muted && pct > 0) { state.volume.muted = false; api.setMuted(false); } // moving it unmutes
@@ -389,7 +402,7 @@ slider.addEventListener('input', () => {
   volQueued = true;
   requestAnimationFrame(() => { volQueued = false; api.setVolume(state.volume.level); });
 });
-slider.addEventListener('change', () => api.setVolume(Number(slider.value) / 100));
+slider.addEventListener('change', () => { touchedAt = performance.now(); api.setVolume(Number(slider.value) / 100); });
 async function toggleMute() {
   if (!state.volume) return;
   const v = await api.setMuted(!state.volume.muted);
@@ -1174,6 +1187,7 @@ api.on('popover:hide', () => {
   card.classList.add('leaving');
   card.classList.remove('shown');
   stopMotion();
+  clearTimeout(heardTimer);
   watchDevices(false);
   watchNetworks(false);
   closeNetwork();
