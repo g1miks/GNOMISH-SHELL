@@ -446,6 +446,23 @@ html[data-menus="black"] { --menu-bg: #141416; --menu-off: #2b2b2f; }
 .nav-item svg.icon { opacity: 0.85; transition: transform 360ms var(--spring); }
 .nav-item.on svg.icon { transform: scale(1.12); opacity: 1; }
 .nav-item:active svg.icon { transform: scale(0.88); }
+/* Meant to be noticed: it pulses for a while after the window has opened and then just shines, which costs nothing. */
+#donate {
+  position: relative; height: 40px; margin: 14px 2px 0; padding: 0 10px; border-radius: 10px;
+  display: flex; align-items: center; gap: 12px; text-align: left; font-weight: 700; color: #2d2200;
+  background: linear-gradient(#ffdc5e, #f7bd2c); transition: filter 150ms, transform 360ms var(--spring);
+}
+#donate::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 16px 3px rgba(255, 205, 60, 0.6); animation: glow 2.2s ease-in-out 7 alternate;
+}
+#donate:hover { filter: brightness(1.07); }
+#donate:active { transform: scale(0.97); }
+#donate svg.icon { transition: transform 360ms var(--spring); }
+#donate:hover svg.icon { transform: scale(1.2); }
+html.no-motion #donate::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { #donate::before { animation: none; } }
+@keyframes glow { from { opacity: 0.25; } }
 #side-foot { margin-top: auto; padding: 10px 8px 0; color: var(--faint); font-size: 12px; line-height: 1.5; }
 #side-foot .pill { display: inline-flex; align-items: center; gap: 6px; }
 #side-foot .pill i { width: 7px; height: 7px; border-radius: 50%; background: #8ff0a4; box-shadow: 0 0 0 0 #8ff0a4; transition: background 300ms; }

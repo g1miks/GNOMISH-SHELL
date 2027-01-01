@@ -43,7 +43,7 @@
     doneInstalled: 'Gnomish Shell установлена. Её можно запустить из меню «Пуск» или с рабочего стола.',
 
     // pages
-    pAppearance: 'Внешний вид', pPanel: 'Верхняя панель', pBehavior: 'Поведение', pRecording: 'Запись экрана', pSystem: 'Система', 
+    pAppearance: 'Внешний вид', pPanel: 'Верхняя панель', pBehavior: 'Поведение', pRecording: 'Запись экрана', pSystem: 'Система', donate: 'Поддержать автора', donateTip: 'Откроется DonationAlerts в браузере', 
 
     colors: 'Цвета', startStopSub: 'Или кнопка в быстрых настройках',
     goClock: 'Место часов', goBar: 'Цвет панели', goIcons: 'Значки на панели', goDock: 'Размер дока', goGrid: 'Сетка приложений', goMenu: 'Цвет меню', goBack: 'Фон «Обзора»',
@@ -149,7 +149,7 @@
     doneLaunched: 'Gnomish Shell is installed and running. Press Win to open the overview.',
     doneInstalled: 'Gnomish Shell is installed. Start it from the Start menu or the desktop.',
 
-    pAppearance: 'Appearance', pPanel: 'Top bar', pBehavior: 'Behavior', pRecording: 'Screen recording', pSystem: 'System', 
+    pAppearance: 'Appearance', pPanel: 'Top bar', pBehavior: 'Behavior', pRecording: 'Screen recording', pSystem: 'System', donate: 'Support the author', donateTip: 'Opens DonationAlerts in the browser', 
 
     colors: 'Colors', startStopSub: 'Or the button in quick settings',
     goClock: 'Clock position', goBar: 'Top bar color', goIcons: 'Top bar icons', goDock: 'Dock size', goGrid: 'App grid', goMenu: 'Menu color', goBack: 'Overview background',

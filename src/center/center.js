@@ -37,6 +37,7 @@ const percent = (n) => TEXTS.text(LANG, 'percent', n);
 // ---------------------------------------------------------------- icons (16px, Adwaita-like)
 const S = (body) => `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const I = {
+  heart: S('<path fill="currentColor" d="M8 13.6C3.9 10.7 1.9 8.5 1.9 6A3.1 3.1 0 0 1 8 4.7 3.1 3.1 0 0 1 14.1 6c0 2.5-2 4.7-6.1 7.6z"/>'),
   ...ICONS,
   palette: S('<path d="M8 1.8a6.2 6.2 0 1 0 0 12.4c1 0 1.5-.6 1.5-1.3 0-1-.9-1.2-.9-2s.6-1.3 1.6-1.3h1.6c1.5 0 2.4-1 2.4-2.4 0-3-2.8-5.4-6.2-5.4z"/><circle cx="5" cy="6.6" r=".9" fill="currentColor" stroke="none"/><circle cx="8" cy="4.6" r=".9" fill="currentColor" stroke="none"/><circle cx="11" cy="6.2" r=".9" fill="currentColor" stroke="none"/>'),
   panel: S('<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2"/>').replace('</svg>', '<rect x="1.8" y="2.6" width="12.4" height="3.2" rx="1" fill="currentColor"/></svg>'),
@@ -774,10 +775,11 @@ function jump(page, key) {
 
 function buildNav() {
   const nav = $('#nav');
-  nav.querySelectorAll('.nav-item').forEach((n) => n.remove());
+  nav.querySelectorAll('.nav-item, #donate').forEach((n) => n.remove());
   for (const p of PAGES) {
     nav.append(h('button', { class: 'nav-item' + (p.id === currentPage ? ' on' : ''), 'data-page': p.id, onclick: () => showPage(p.id), html: p.icon }, h('span', {}, t(p.title))));
   }
+  nav.append(h('button', { id: 'donate', title: t('donateTip'), onclick: () => api.open('donate'), html: I.heart }, h('span', {}, t('donate'))));
 }
 
 function enterSettings(page = 'appearance') {

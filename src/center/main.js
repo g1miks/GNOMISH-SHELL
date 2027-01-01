@@ -135,6 +135,7 @@ ipcMain.handle('center:open', (_e, what) => {
     return shell.openPath(dir);
   }
   if (what === 'install') return shell.openPath(installer.paths().dir);
+  if (what === 'donate') return shell.openExternal('https://www.donationalerts.com/r/g1miks');
   if (what === 'windows-animations') return shell.openExternal('ms-settings:easeofaccess-visualeffects');
   return null;
 });
