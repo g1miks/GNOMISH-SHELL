@@ -1667,7 +1667,7 @@ ipcMain.handle('apps:uninstall', async (_e, id) => {
   }
 });
 ipcMain.handle('apps:icon', (_e, id, px) => {
-  const a = apps.getCatalog().find((x) => x.id === id);
+  const a = CONSOLES[id] ? { iconSource: CONSOLES[id].icon } : apps.getCatalog().find((x) => x.id === id);
   return a ? apps.iconAt(a.iconSource, Math.min(256, Math.max(16, Math.round(Number(px) || 72)))) : null;
 });
 ipcMain.handle('apps:launch', async (_e, id) => {
@@ -1681,8 +1681,8 @@ ipcMain.handle('apps:launch-admin', async (_e, id) => {
 });
 // Windows asks its question while the overview is still in front: asked by a program in the background, it is only a
 // blinking button on the taskbar, which the shell hides. After a "no" the overview is still there. -> started or not
-async function runAsAdmin(file, params = '') {
-  const ok = await win32.shellExecuteAsync(file, params, 'runas', win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+async function runAsAdmin(file, params = '', dir = null) {
+  const ok = await win32.shellExecuteAsync(file, params, 'runas', win32.hwndFromBuffer(overview.getNativeWindowHandle()), dir);
   if (ok) await hideOverview({ restore: false });
   return ok;
 }
@@ -1951,8 +1951,16 @@ const SYSTEM_TOOLS = {
   apps: 'ms-settings:appsfeatures', power: 'ms-settings:powersleep', about: 'ms-settings:about', network: 'ms-settings:network', settings: 'ms-settings:',
   events: system32('eventvwr.msc'), devices: system32('devmgmt.msc'), disks: system32('diskmgmt.msc'), computer: system32('compmgmt.msc'),
 };
+// What the search of the overview offers for "cmd" and the like: id of its icon -> { file (the terminal has a way of its own), icon }.
+const CONSOLES = {
+  'console:cmd': { file: system32('cmd.exe'), icon: system32('cmd.exe') },
+  'console:powershell': { file: system32('WindowsPowerShell\\v1.0\\powershell.exe'), icon: system32('WindowsPowerShell\\v1.0\\powershell.exe') },
+  'console:terminal': { icon: 'shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App' },
+};
 async function openSystemTool(name) {
   closePopover({ restore: false });
+  const { file } = CONSOLES['console:' + name.replace(/-admin$/, '')] || {};
+  if (file && name.endsWith('-admin')) return runAsAdmin(file, '', require('os').homedir());
   if (name === 'terminal-admin') {
     const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
     let there = true;
@@ -1964,6 +1972,7 @@ async function openSystemTool(name) {
   let ok = true;
   if (to) ok = to.startsWith('ms-') ? await shell.openExternal(to).then(() => true, () => false) : !(await shell.openPath(to));
   else if (name === 'explorer') ok = await win32.shellExecuteAsync('explorer.exe');
+  else if (file) ok = await win32.shellExecuteAsync(file, '', 'open', 0, require('os').homedir());
   else if (name === 'run') win32.showRun();
   else if (name === 'desktop') win32.showDesktop();
   // Windows Terminal comes with Windows 11; without it, PowerShell.

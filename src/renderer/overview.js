@@ -1100,24 +1100,55 @@ function matchApps(q) {
   }
   return scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, TEXTS.lang));
 }
+// The consoles are not in the app list, but who types "cmd" wants one: as usual, or as administrator.
+const CONSOLES = [
+  { id: 'cmd', name: () => tr('cmdName'), words: () => ['cmd', 'command prompt', 'console', tr('cmdName'), tr('aConsole')] },
+  { id: 'powershell', name: () => 'Windows PowerShell', words: () => ['powershell', 'powerschell', 'windows powershell', 'console', tr('aConsole')] },
+  { id: 'terminal', name: () => tr('sysTerminal'), words: () => ['terminal', 'windows terminal', tr('sysTerminal')] },
+];
+// -> [{ key, id (of the icon), name, admin, run }], two for each console that fits
+function matchConsoles(q) {
+  const tight = (s) => s.replace(/[\s.]+/g, '');
+  const t = tight(q).replace(/(?<=^(cmd|powershell))exe$/, '');
+  if (t.length < 2) return [];
+  return CONSOLES.filter((c) => c.words().some((w) => tight(w.toLowerCase()).startsWith(t))).flatMap((c) => [false, true].map((admin) => ({
+    key: 'c:' + c.id + (admin ? '-admin' : ''), id: 'console:' + c.id, name: c.name(), admin, run: () => api.system('open:' + c.id + (admin ? '-admin' : '')),
+  })));
+}
+// What fits best goes first: apps that begin with it, then the consoles, then the other apps.
+function withConsoles(q, ranked, toItem) {
+  const first = ranked.filter((x) => !x[0]), rest = ranked.filter((x) => x[0]);
+  return [...first.map(toItem), ...matchConsoles(q), ...rest.map(toItem)];
+}
+function consoleButton(c) {
+  const b = document.createElement('button');
+  b.className = 'app' + (c.admin ? ' as-admin' : '');
+  b.appendChild(iconSlot(c.id, c.name));
+  const l = document.createElement('span');
+  l.className = 'label';
+  l.textContent = c.admin ? tr('adminOf', c.name) : c.name;
+  b.appendChild(l);
+  b.addEventListener('click', () => { launchEffect(b); c.run(); });
+  return b;
+}
 function runSearch(raw) {
   closeMenu(); // what it was asked from is not there any more
   const q = raw.trim().toLowerCase();
   if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
   if (state.mode !== 'search') setMode('search');
   if (inWindows) return void searchSystem();
-  state.results = matchApps(q).slice(0, 16).map((x) => x[1]);
+  state.results = withConsoles(q, matchApps(q), (x) => x[1]).slice(0, 16);
   const list = $('#results-list');
   list.textContent = '';
   // Only results that were not shown for the previous keystroke animate in.
   const before = new Set(prevResultIds);
   let n = 0;
   state.results.forEach((a) => {
-    const b = appButton(a);
+    const b = a.run ? consoleButton(a) : appButton(a);
     list.appendChild(b);
-    if (!before.has(a.id)) comeIn(b, 'translateY(10px) scale(0.92)', 300, 30 * n++);
+    if (!before.has(a.key || a.id)) comeIn(b, 'translateY(10px) scale(0.92)', 300, 30 * n++);
   });
-  prevResultIds = state.results.map((a) => a.id);
+  prevResultIds = state.results.map((a) => a.key || a.id);
   $('#results').classList.toggle('empty', !state.results.length);
   state.selected = 0;
   renderSelection();
@@ -1159,10 +1190,10 @@ async function searchSystem() {
 }
 function foundRow(x) {
   const b = document.createElement('button');
-  b.className = 'found';
+  b.className = 'found' + (x.admin ? ' as-admin' : '');
   b.dataset.key = x.key;
   let sign;
-  if (x.app) sign = iconSlot(x.app.id, x.name, null, 32);
+  if (x.app || x.run) sign = iconSlot(x.app ? x.app.id : x.id, x.name, null, 32);
   else if (x.icon) { sign = document.createElement('span'); sign.className = 'ic'; setIconImg(sign, x.icon); }
   else { sign = document.createElement('span'); sign.className = 'sign'; sign.textContent = x.glyph || (x.folder ? '\uE8B7' : x.where === undefined ? '\uE713' : '\uE8A5'); } // a folder, a cogwheel, a sheet
   const name = document.createElement('b'), where = document.createElement('small');
@@ -1170,7 +1201,7 @@ function foundRow(x) {
   where.textContent = x.about;
   b.append(sign, name, where);
   b.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
-  b.addEventListener('click', () => (x.app ? api.launchApp(x.app.id) : api.openFound(x.key)));
+  b.addEventListener('click', () => (x.run ? x.run() : x.app ? api.launchApp(x.app.id) : api.openFound(x.key)));
   return b;
 }
 // The rows that stay are the same elements as before; only new ones come in.
@@ -1188,7 +1219,8 @@ function fillFound(box, items) {
 const FOUND_ROWS = 8;
 function showFound(q, { settings, files, reading }) {
   const KIND = { page: 'winSettings', panel: 'winPanel', security: 'winSecurity' };
-  const own = matchApps(q.toLowerCase()).filter((x) => x[0] < 2).slice(0, 3).map(([, a]) => ({ key: 'a:' + a.id, app: a, name: a.name, about: tr('anApp') }));
+  const fits = matchApps(q.toLowerCase()).filter((x) => x[0] < 2).slice(0, 3);
+  const own = withConsoles(q.toLowerCase(), fits, ([, a]) => ({ key: 'a:' + a.id, app: a, name: a.name })).map((x) => ({ ...x, about: tr(x.admin ? 'asAdmin' : 'anApp') }));
   const names = new Set(own.map((x) => x.name.toLowerCase())); // the Control Panel is an app as well
   const rest = settings.filter((x) => !names.has(x.name.toLowerCase())).map((x) => ({ ...x, about: x.page || tr(KIND[x.kind] || 'winPanel') }));
   fillFound(foundHere, [...own, ...rest].slice(0, FOUND_ROWS));

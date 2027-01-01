@@ -251,6 +251,9 @@ body.dragging-win .win:not(.dragging) { will-change: transform; }
 .app:active .ic { transform: scale(0.94); transition-duration: 80ms; }
 .app .ic img { width: var(--app-icon); height: var(--app-icon); object-fit: contain; }
 .app .ic .fallback { width: calc(var(--app-icon) - 8px); height: calc(var(--app-icon) - 8px); border-radius: 16px; background: linear-gradient(#5b5b63, #43434a); display: grid; place-items: center; color: rgba(255, 255, 255, 0.85); font-size: 28px; font-weight: 700; }
+/* The same with the rights of an administrator: Windows' shield on the icon. */
+.as-admin .ic { position: relative; }
+.as-admin .ic::after { content: ''; position: absolute; right: -4%; bottom: -4%; width: 42%; height: 42%; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2016%2016%27%3E%3Cpath%20d%3D%27M8%20.8%2014%202.9v4.6c0%203.7-2.4%206.3-6%207.7-3.6-1.4-6-4-6-7.7V2.9z%27%20fill%3D%27%232f7de1%27%20stroke%3D%27%23fff%27%20stroke-width%3D%271%27%2F%3E%3Cpath%20d%3D%27M8%201.9v12.2c3-1.3%204.9-3.5%204.9-6.6V8H3.1v-.5H8zM8%201.9v6.1h4.9V3.6z%27%20fill%3D%27%23f5c542%27%20fill-opacity%3D%27.0%27%2F%3E%3Cpath%20d%3D%27M8%201.4v6.5H2.6V3.3zM8%207.9h5.4C13.3%2011%2011.2%2013.300%208%2014.600z%27%20fill%3D%27%23f5c542%27%2F%3E%3C%2Fsvg%3E") center / contain no-repeat; }
 .app .label {
   font-size: 13px; text-align: center; line-height: 1.25; max-width: 100%;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
