@@ -801,34 +801,19 @@ addEventListener('click', (e) => {
 }, true);
 
 // ================================================================ dash
-// Which running windows belong to an app: by exe path, or for packaged apps by the
-// package folder (…\WindowsApps\<Name>_<ver>_<arch>__<publisher>\…).
+// Which running windows belong to an app: see owner.js.
 const matchers = new Map();
 function matcherFor(app) {
-  if (matchers.has(app.id)) return matchers.get(app.id);
-  let fn = null;
-  if (app.exe) {
-    const e = app.exe.toLowerCase();
-    fn = (x) => x === e;
-  } else if (app.aumid) {
-    const fam = app.aumid.split('!')[0].toLowerCase();
-    const i = fam.lastIndexOf('_');
-    if (i > 0) {
-      const name = fam.slice(0, i), pub = fam.slice(i + 1);
-      fn = (x) => x.includes('\\windowsapps\\' + name + '_') && x.includes('__' + pub + '\\');
-    }
-  }
-  matchers.set(app.id, fn);
-  return fn;
+  if (!matchers.has(app.id)) matchers.set(app.id, Owner.matcher(app));
+  return matchers.get(app.id);
 }
 function winsForApp(app) {
   const fn = app && matcherFor(app);
   return fn ? state.all.filter((w) => w.exe && fn(w.exe.toLowerCase())) : [];
 }
 function appForExe(exeLower) {
-  if (byExe.has(exeLower)) return byExe.get(exeLower);
-  if (!exeLower.includes('\\windowsapps\\')) return null;
-  return state.catalog.find((a) => a.aumid && matcherFor(a) && matcherFor(a)(exeLower)) || null;
+  if (!byExe.has(exeLower)) byExe.set(exeLower, Owner.find(state.catalog, exeLower));
+  return byExe.get(exeLower);
 }
 
 function friendlyName(w) {
@@ -1425,7 +1410,7 @@ function dropApp(id) {
   state.favorites = state.favorites.filter((x) => x !== id);
   state.results = state.results.filter((a) => a.id !== id);
   byId.delete(id);
-  if (app && app.exe && byExe.get(app.exe.toLowerCase()) === app) byExe.delete(app.exe.toLowerCase());
+  byExe.clear();
   matchers.clear();
   const pages = [...$('#pages').children];
   const rows = [...$('#pages').querySelectorAll('.row')];
@@ -2205,10 +2190,7 @@ async function loadApps() {
   state.catalog = list;
   state.favorites = await api.getFavorites();
   byId.clear(); byExe.clear(); matchers.clear();
-  for (const a of state.catalog) {
-    byId.set(a.id, a);
-    if (a.exe && !byExe.has(a.exe.toLowerCase())) byExe.set(a.exe.toLowerCase(), a);
-  }
+  for (const a of state.catalog) byId.set(a.id, a);
   state.favorites.forEach((id) => requestIcon(id, dashIcon()));   // dash first
   state.catalog.forEach((a) => requestIcon(a.id, gridIcon()));
   if (!geom) applyGeometry();

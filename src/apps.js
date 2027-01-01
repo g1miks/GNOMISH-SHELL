@@ -102,6 +102,30 @@ async function iconCandidatesOf(s) {
   return [...new Set(c)];
 }
 
+// A shortcut to a game names it by its number (Steam) or by its name (Riot), and not its file. -> the folder it is
+// in, as Steam and Riot have it written down
+async function gameFolder(s) {
+  const read = (...p) => fsp.readFile(path.join(...p), 'utf8').catch(() => '');
+  const unquoted = (text) => text.replace(/\\\\/g, '\\');
+  const steam = /^steam:\/\/(?:rungameid|run|launch)\/(\d+)/i.exec(s.url || '') || /-applaunch\s+(\d+)/i.exec(s.args);
+  if (steam) {
+    // Its links have their icon in Steam's own folder.
+    const home = (/^(.+)\\steam\\games\\[^\\]+$/i.exec(s.iconFile) || [])[1] || (/^(.+)\\steam\.exe$/i.exec(s.target) || [])[1];
+    if (!home) return undefined;
+    const libraries = [home, ...[...(await read(home, 'steamapps', 'libraryfolders.vdf')).matchAll(/"path"\s+"(.+?)"/g)].map((m) => unquoted(m[1]))];
+    for (const dir of new Set(libraries)) {
+      const name = (/"installdir"\s+"(.+?)"/.exec(await read(dir, 'steamapps', `appmanifest_${steam[1]}.acf`)) || [])[1];
+      if (name) return path.join(dir, 'steamapps', 'common', unquoted(name));
+    }
+    return undefined;
+  }
+  const riot = /--launch-product=([\w-]+)/i.exec(s.args), line = /--launch-patchline=([\w-]+)/i.exec(s.args);
+  if (!riot) return undefined;
+  const id = riot[1] + '.' + (line ? line[1] : 'live');
+  const at = /^product_install_full_path:\s*"?([^"\r\n]+)/m.exec(await read(process.env.ProgramData || 'C:\\ProgramData', 'Riot Games', 'Metadata', id, id + '.product_settings.yaml'));
+  return at ? path.normalize(at[1].trim()) : undefined;
+}
+
 async function toEntry(s, origin) {
   const isExe = /\.exe$/i.test(s.target);
   const iconCandidates = await iconCandidatesOf(s);
@@ -110,6 +134,7 @@ async function toEntry(s, origin) {
     name: s.name,
     launch: s.file,
     exe: isExe ? s.target : null,
+    folder: await gameFolder(s),
     iconSource: iconCandidates[0],
     iconCandidates,
     origin,
@@ -288,7 +313,7 @@ async function forget(ids) {
 // The last scan is kept on disk, so at startup the grid and dash fill at once from it and the
 // (slow on a cold boot: PowerShell, icon checks) rescan runs later in the background.
 const catalogCacheFile = () => path.join(app.getPath('userData'), 'catalog-cache.json');
-const CACHED_FIELDS = ['id', 'name', 'launch', 'exe', 'aumid', 'iconSource', 'aliases'];
+const CACHED_FIELDS = ['id', 'name', 'launch', 'exe', 'folder', 'aumid', 'iconSource', 'aliases'];
 
 function applyHidden() {
   catalog = rawCatalog.filter((a) => !hidden.has(a.id) && !a.aliases.some((x) => hidden.has(x)));

@@ -7,6 +7,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const win32 = require('./win32');
 const apps = require('./apps');
+const owner = require('./renderer/owner');
 const wallpaper = require('./wallpaper');
 const volume = require('./volume');
 const audio = require('./audio');
@@ -1680,7 +1681,7 @@ function resumeHoverWhenGone(reason, win, stillClosed) {
 // Programs with a file of their own. (What Steam or the Store starts is started by them, with the rights they have.)
 const canBeAdmin = (a) => !!a.exe && !a.id.startsWith('builtin:') && a.exe.toLowerCase() !== process.execPath.toLowerCase();
 function catalogForRenderer() {
-  return apps.getCatalog().map((a) => ({ id: a.id, name: a.name, exe: a.exe, aumid: a.aumid, admin: canBeAdmin(a) }));
+  return apps.getCatalog().map((a) => ({ id: a.id, name: a.name, exe: a.exe, aumid: a.aumid, folder: a.folder, admin: canBeAdmin(a) }));
 }
 
 ipcMain.handle('tip:show', (e, on) => barOf(e.sender).showTip(!!on));
@@ -1883,7 +1884,7 @@ ipcMain.handle('programs:list', async () => {
   return list.map(({ exe, ...p }) => {
     if (!exe) return p;
     programExe.set(p.key, exe);
-    const known = apps.getCatalog().find((a) => a.exe && a.exe.toLowerCase() === p.key);
+    const known = owner.find(apps.getCatalog(), exe);
     return known ? { ...p, name: known.name } : p;
   });
 });
