@@ -604,7 +604,14 @@ function stepDesk(dir) {
 }
 api.on('overview:desks', (d) => { if (state.open) arrived(d); });
 api.on('overview:step', (dir) => { if (state.mode === 'windows') stepDesk(dir); });
-for (const side of Object.values(sides)) side.addEventListener('click', () => { if (state.mode === 'windows') slideTo(side.dataset.desk); });
+for (const side of Object.values(sides)) side.addEventListener('click', () => {
+  const id = side.dataset.desk;
+  if (state.mode === 'apps') { // it grows out of the row with its windows, as the one on screen does when clicked
+    if (sliding) sliding.land();
+    setMode('windows');
+  }
+  slideTo(id);
+});
 
 // The workspace under the pointer, to drop a window on.
 function deskAt(x, y) {
