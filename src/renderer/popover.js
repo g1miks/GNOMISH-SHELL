@@ -1084,8 +1084,10 @@ function notifItem(n) {
 }
 
 // Leaves with a short slide, then the list is redrawn from Windows' answer.
+const GONE_MS = 1500; // Windows' answer is long there by then
+function goes(el) { el.classList.add('gone'); el.goneAt = Date.now(); }
 function dismissNotif(el, id) {
-  el.classList.add('gone');
+  goes(el);
   setTimeout(async () => renderNotifications(await api.dismissNotification(id)), 180);
 }
 
@@ -1104,6 +1106,8 @@ function renderNotifications(s) {
     : tr('noNotifications');
   if (key === notifKey) { // same list: only the times move on
     for (const t of notifList.querySelectorAll('.n-time')) t.textContent = timeAgo(Number(t.dataset.time));
+    // One that Windows did not remove is there again, and not an empty place.
+    for (const el of notifList.querySelectorAll('.gone')) if (Date.now() - el.goneAt > GONE_MS) el.classList.remove('gone');
     return;
   }
   const before = new Set([...notifList.children].map((c) => c.dataset.id));
@@ -1118,7 +1122,7 @@ function renderNotifications(s) {
   }
 }
 $('#notif-clear').onclick = async () => {
-  for (const el of notifList.children) el.classList.add('gone');
+  for (const el of notifList.children) goes(el);
   setTimeout(async () => renderNotifications(await api.clearNotifications()), 200);
 };
 api.on('notifications:state', renderNotifications);
