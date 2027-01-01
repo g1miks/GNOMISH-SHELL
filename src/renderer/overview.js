@@ -898,7 +898,7 @@ function showTooltip(anchor, text) {
   const pushed = parseFloat(anchor.style.getPropertyValue('--shift')) || 0; // dock wave: icon is displaced
   t.textContent = text;
   t.style.left = r.left + r.width / 2 - pushed + 'px';
-  t.style.top = r.top - 40 + 'px';
+  t.style.top = (r.top < 48 ? r.bottom + 10 : r.top - 40) + 'px'; // at the top of the screen it goes below
   t.classList.add('on');
 }
 function hideTooltip() { $('#tooltip').classList.remove('on'); }
@@ -1121,6 +1121,13 @@ function runSearch(raw) {
 let prevResultIds = [];
 $('#search-input').addEventListener('input', (e) => runSearch(e.target.value));
 $('#search-icon').innerHTML = ICONS.search;
+// Windows' own search, for what is not an app: settings, documents, the web. It takes over what was typed.
+const winSearch = $('#search-windows');
+winSearch.innerHTML = ICONS.searchWindows;
+winSearch.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+winSearch.addEventListener('mouseenter', () => showTooltip(winSearch, tr('searchWindows')));
+winSearch.addEventListener('mouseleave', hideTooltip);
+winSearch.addEventListener('click', (e) => { e.preventDefault(); hideTooltip(); api.system('open:search', $('#search-input').value.trim()); });
 
 // ================================================================ keyboard selection
 function selectable() {

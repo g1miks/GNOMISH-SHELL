@@ -1949,7 +1949,7 @@ const SYSTEM_TOOLS = {
   apps: 'ms-settings:appsfeatures', power: 'ms-settings:powersleep', about: 'ms-settings:about', network: 'ms-settings:network', settings: 'ms-settings:',
   events: system32('eventvwr.msc'), devices: system32('devmgmt.msc'), disks: system32('diskmgmt.msc'), computer: system32('compmgmt.msc'),
 };
-async function openSystemTool(name) {
+async function openSystemTool(name, text) {
   closePopover({ restore: false });
   if (name === 'terminal-admin') {
     const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
@@ -1962,6 +1962,7 @@ async function openSystemTool(name) {
   let ok = true;
   if (to) ok = to.startsWith('ms-') ? await shell.openExternal(to).then(() => true, () => false) : !(await shell.openPath(to));
   else if (name === 'explorer') ok = await win32.shellExecuteAsync('explorer.exe');
+  else if (name === 'search') ok = await openWindowsSearch(String(text || ''));
   else if (name === 'run') win32.showRun();
   else if (name === 'desktop') win32.showDesktop();
   // Windows Terminal comes with Windows 11; without it, PowerShell.
@@ -1969,8 +1970,20 @@ async function openSystemTool(name) {
   if (!ok) slog('did not open:', name);
   return ok;
 }
-ipcMain.handle('system:action', async (_e, action) => {
-  if (action.startsWith('open:')) return openSystemTool(action.slice(5));
+// The icon in the overview's search: Windows' own, with what was typed so far.
+async function openWindowsSearch(text) {
+  win32.pressSearch();
+  for (const t0 = Date.now(); Date.now() - t0 < 1000; await new Promise((r) => setTimeout(r, 15))) {
+    if (!win32.isStartOrSearch(win32.foregroundWindow())) continue;
+    if (text) win32.typeText(text);
+    return true;
+  }
+  // An anti-cheat lets no keys through that come from a program: Explorer searches the files at least.
+  slog('Windows search did not come up; Explorer instead');
+  return win32.shellExecuteAsync('explorer.exe', text ? `"search-ms:query=${encodeURIComponent(text)}"` : '');
+}
+ipcMain.handle('system:action', async (_e, action, text) => {
+  if (action.startsWith('open:')) return openSystemTool(action.slice(5), text);
   const run = (cmd, args) => execFile(cmd, args, { windowsHide: true });
   switch (action) {
     case 'taskmgr': {

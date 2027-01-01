@@ -35,6 +35,13 @@ body.mode-search #search-icon { transform: scale(1.12); }
   color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--fg);
 }
 #search-input::placeholder { color: var(--fg-faint); }
+#search-windows {
+  flex: none; width: 28px; height: 28px; margin-right: -9px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--fg-dim); transition: color 120ms var(--ease), background-color 120ms var(--ease), transform 160ms var(--ease-out);
+}
+#search-windows svg.icon { width: 18px; height: 18px; }
+#search-windows:hover { color: var(--fg); background: rgba(255, 255, 255, 0.14); }
+#search-windows:active { transform: scale(0.9); }
 
 /* ------------------------------------------------------------ stage + workspace */
 #stage { position: fixed; left: 0; right: 0; }

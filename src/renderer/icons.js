@@ -36,6 +36,8 @@
     settings: S('<circle cx="8" cy="8" r="2.1"/><path d="M8 1.2v1.9M8 12.9v1.9M1.2 8h1.9M12.9 8h1.9M3.2 3.2l1.35 1.35M11.45 11.45l1.35 1.35M3.2 12.8l1.35-1.35M11.45 4.55l1.35-1.35"/><circle cx="8" cy="8" r="4.6"/>'),
     grid: F('<rect x="1" y="1" width="3.6" height="3.6" rx="1"/><rect x="6.2" y="1" width="3.6" height="3.6" rx="1"/><rect x="11.4" y="1" width="3.6" height="3.6" rx="1"/><rect x="1" y="6.2" width="3.6" height="3.6" rx="1"/><rect x="6.2" y="6.2" width="3.6" height="3.6" rx="1"/><rect x="11.4" y="6.2" width="3.6" height="3.6" rx="1"/><rect x="1" y="11.4" width="3.6" height="3.6" rx="1"/><rect x="6.2" y="11.4" width="3.6" height="3.6" rx="1"/><rect x="11.4" y="11.4" width="3.6" height="3.6" rx="1"/>'),
     search: S('<circle cx="6.6" cy="6.6" r="4.6" stroke-width="1.8"/><path d="m10.2 10.2 4.3 4.3" stroke-width="1.9"/>'),
+    // The magnifier with the Windows logo in it: the search of Windows itself.
+    searchWindows: S('<circle cx="6.9" cy="6.9" r="5.7" stroke-width="1.5"/><path d="m11.2 11.2 3.4 3.4" stroke-width="1.9"/>').replace('</svg>', '<path d="M4.3 4.3h2.3v2.3H4.3zM7.2 4.3h2.3v2.3H7.2zM4.3 7.2h2.3v2.3H4.3zM7.2 7.2h2.3v2.3H7.2z" fill="currentColor" stroke="none"/></svg>'),
     close: S('<path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke-width="1.9"/>'),
     moon: F('<path d="M10.8 1.6a6.6 6.6 0 1 0 3.7 10.9A6.4 6.4 0 0 1 10.8 1.6z"/>'),
     restart: S('<path d="M13.2 8.4A5.2 5.2 0 1 1 11.6 4"/>').replace('</svg>', '<path d="M14.2 1.8v4.6H9.6z" fill="currentColor"/></svg>'),

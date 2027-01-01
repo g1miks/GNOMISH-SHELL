@@ -443,6 +443,21 @@ const WM_COMMAND_TRAY = 0x111, TRAY_DESKTOP = 407, TRAY_RUN = 401;
 const askTaskbar = (what) => PostMessageW(FindWindowExW(0, 0, 'Shell_TrayWnd', null), WM_COMMAND_TRAY, what, 0);
 const showDesktop = () => askTaskbar(TRAY_DESKTOP);
 const showRun = () => askTaskbar(TRAY_RUN);
+// Windows' own search. Its address (ms-search:) opens it unseen and with the keyboard in it; Win+S as it should be.
+function pressSearch() {
+  for (const [vk, up] of [[VK_LWIN, 0], [0x53, 0], [0x53, KEYEVENTF_KEYUP], [VK_LWIN, KEYEVENTF_KEYUP]]) keybd_event(vk, 0, up, 0);
+}
+// Types into what has the focus, whatever the layout.
+const SendInput = user32.func('uint32 __stdcall SendInput(uint32 count, const void *inputs, int size)');
+function typeText(text) {
+  const SIZE = 40, units = text.slice(0, 200), keys = Buffer.alloc(units.length * 2 * SIZE);
+  for (let i = 0; i < units.length * 2; i++) {
+    keys.writeUInt32LE(1 /* INPUT_KEYBOARD */, i * SIZE);
+    keys.writeUInt16LE(units.charCodeAt(i >> 1), i * SIZE + 10);
+    keys.writeUInt32LE(4 /* KEYEVENTF_UNICODE */ | (i & 1 ? KEYEVENTF_KEYUP : 0), i * SIZE + 12);
+  }
+  return units.length > 0 && SendInput(units.length * 2, keys, SIZE) === units.length * 2;
+}
 const forgetEsc = () => Atomics.store(hookWants, 4, 0); // that one was not the user's
 
 // The hook normally runs on a thread of its own (keyhook-worker.js); the one above, on the main
@@ -1326,6 +1341,8 @@ module.exports = {
   hookState,
   showDesktop,
   showRun,
+  pressSearch,
+  typeText,
   closeStart,
   forgetEsc,
   isStartMenu,
