@@ -1662,7 +1662,7 @@ ipcMain.handle('apps:uninstall', async (_e, id) => {
     const ids = plan.store ? apps.getCatalog().filter((a) => a.id === id || uninstall.familyOf(a.aumid).join('_') === plan.store.family).map((a) => a.id) : [id];
     tellRemoved(job, ids);
     favorites = favorites.filter((x) => !ids.includes(x));
-    apps.saveFavorites(favorites);
+    apps.saveFavorites(favorites, ids);
     await apps.forget(ids);
     rescanSoon(CATALOG_RESCAN_DELAY);
   } else {

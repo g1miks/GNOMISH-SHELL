@@ -219,6 +219,13 @@ async function iconKey(source) {
   try { return source + '|' + Math.round((await fsp.stat(source)).mtimeMs); } catch { return source; }
 }
 
+// Whole or not at all: a file cut short by a power cut would lose what the user has set.
+function writeWhole(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', text);
+  fs.renameSync(file + '.tmp', file);
+}
+
 // Apps the user hid from the grid (right-click → hide). Kept by id.
 const hiddenFile = () => path.join(app.getPath('userData'), 'hidden.json');
 let hidden = new Set();
@@ -227,7 +234,7 @@ function loadHidden() {
 }
 function hideApp(id) {
   hidden.add(id);
-  try { fs.writeFileSync(hiddenFile(), JSON.stringify([...hidden], null, 2)); } catch (e) { console.error('hidden', e); }
+  try { writeWhole(hiddenFile(), JSON.stringify([...hidden], null, 2)); } catch (e) { console.error('hidden', e); }
   catalog = catalog.filter((a) => a.id !== id);
 }
 
@@ -314,7 +321,7 @@ function saveCatalogCache() {
   let old = null;
   try { old = fs.readFileSync(catalogCacheFile(), 'utf8'); } catch { /* none yet */ }
   if (old === text) return false;
-  try { fs.writeFileSync(catalogCacheFile(), text); } catch (e) { console.error('catalog cache', e); }
+  try { writeWhole(catalogCacheFile(), text); } catch (e) { console.error('catalog cache', e); }
   return true;
 }
 
@@ -467,38 +474,54 @@ async function launch(entry) {
 }
 
 // ---- favorites (dash), persisted in userData
+// The file keeps every pinned app, also one that is not in the catalog just now: its update has taken the file away for
+// a moment, or its drive is not connected. It is on the dash again as soon as it is back. Only the user unpins.
 const DEFAULT_FAVORITES = [/^(firefox|google chrome|microsoft edge)$/i, /^(проводник|file explorer)$/i, /^visual studio code$/i, /^telegram/i, /^discord$/i, /^(параметры|settings)$/i];
 
 function favoritesFile() { return path.join(app.getPath('userData'), 'favorites.json'); }
 
+let pinned = null; // as in the file
+
+// The catalog's entry for a pinned id: its own, the one that stands for it now, or the same program by another shortcut.
+function pinnedIn(list, id) {
+  const a = list.find((x) => x.id === id || x.aliases.includes(id));
+  if (a || !id.startsWith('lnk:')) return a;
+  const name = path.win32.basename(id, path.win32.extname(id));
+  return list.find((x) => x.id.startsWith('lnk:') && x.name.toLowerCase() === name);
+}
+
+// -> the ids of those that are in the catalog
 function loadFavorites() {
   try {
     const saved = JSON.parse(fs.readFileSync(favoritesFile(), 'utf8'));
-    if (Array.isArray(saved)) {
-      // Map each id to the catalog entry that now represents it (or drop it if it is gone).
-      const ids = [];
-      for (const id of saved) {
-        const a = catalog.find((x) => x.id === id || (x.aliases || []).includes(id));
-        if (a && !ids.includes(a.id)) ids.push(a.id);
-      }
-      if (ids.length !== saved.length || ids.some((x, i) => x !== saved[i])) saveFavorites(ids);
-      return ids;
+    if (Array.isArray(saved)) pinned = saved.filter((id) => typeof id === 'string');
+  } catch (e) { first = e.code === 'ENOENT'; if (!first) console.error('favorites', e.message); }
+  if (!pinned) {
+    pinned = [];
+    for (const re of DEFAULT_FAVORITES) {
+      const hit = catalog.find((a) => re.test(a.name) && !pinned.includes(a.id));
+      if (hit) pinned.push(hit.id);
     }
-  } catch { /* first run */ }
-  const ids = [];
-  for (const re of DEFAULT_FAVORITES) {
-    const hit = catalog.find((a) => re.test(a.name) && !ids.includes(a.id));
-    if (hit) ids.push(hit.id);
+    if (first) writeFavorites();
   }
-  saveFavorites(ids);
-  return ids;
+  return [...new Set(pinned.map((id) => pinnedIn(catalog, id)).filter(Boolean).map((a) => a.id))];
 }
 
-function saveFavorites(ids) {
-  try {
-    fs.mkdirSync(path.dirname(favoritesFile()), { recursive: true });
-    fs.writeFileSync(favoritesFile(), JSON.stringify(ids, null, 2));
-  } catch (e) { console.error('cannot save favorites', e); }
+// ids: the dash as it is now. Those not on it because they are away keep their places, except for `gone`.
+function saveFavorites(ids, gone = []) {
+  const next = [...ids];
+  const known = (id) => pinnedIn(rawCatalog, id);
+  (pinned || []).forEach((id, i) => {
+    if (known(id) || gone.includes(id) || next.includes(id)) return;
+    const before = pinned.slice(0, i).reverse().map((x) => (known(x) || { id: x }).id).find((x) => next.includes(x));
+    next.splice(before ? next.indexOf(before) + 1 : 0, 0, id);
+  });
+  pinned = next;
+  writeFavorites();
 }
 
-module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, details, forget, hideApp, iconFor, iconAt, programIcon, launch, loadFavorites, saveFavorites };
+function writeFavorites() {
+  try { writeWhole(favoritesFile(), JSON.stringify(pinned, null, 2)); } catch (e) { console.error('cannot save favorites', e); }
+}
+
+module.exports = { relabel, watchShortcuts, storeAnswered: () => storeAnswered, loadCatalog, loadCachedCatalog, refreshCatalog, getCatalog, details, forget, hideApp, iconFor, iconAt, staleIcons, programIcon, launch, loadFavorites, saveFavorites };
