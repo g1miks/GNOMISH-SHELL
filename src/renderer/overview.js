@@ -42,6 +42,8 @@ const dashIcon = () => Math.round(dockSize() * 1.52 * DPR); // it swells to ~1.5
 const gridIcon = () => Math.round(gridSize().icon * DPR);
 const iconCache = new Map();              // "id@px" -> data URL | null
 const iconWaits = new Map();
+const iconFailed = new Map();             // "id@px" -> when: asked again a minute later (the file may have been busy)
+const ICON_AGAIN_MS = 60000;
 const iconQueue = [];
 let iconActive = 0;
 
@@ -49,6 +51,7 @@ function requestIcon(id, px = GRID_ICON) {
   const key = id + '@' + px;
   if (iconCache.has(key)) return Promise.resolve(iconCache.get(key));
   if (iconWaits.has(key)) return iconWaits.get(key);
+  if (Date.now() - (iconFailed.get(key) || 0) < ICON_AGAIN_MS) return Promise.resolve(null);
   const p = new Promise((resolve) => { iconQueue.push({ id, px, key, resolve }); pumpIcons(); });
   iconWaits.set(key, p);
   return p;
@@ -59,7 +62,7 @@ function pumpIcons() {
     iconActive++;
     api.appIcon(id, px).catch(() => null).then((url) => {
       iconActive--;
-      iconCache.set(key, url);
+      if (url) { iconCache.set(key, url); iconFailed.delete(key); } else iconFailed.set(key, Date.now());
       iconWaits.delete(key);
       if (url) document.querySelectorAll('[data-icon-key]').forEach((el) => { if (el.dataset.iconKey === key) { setIconImg(el, url); if (state.open) comeIn(el.firstChild, 'none', 200); } });
       resolve(url);
@@ -2169,6 +2172,13 @@ async function loadApps() {
   renderDash();
 }
 api.on('apps:ready', loadApps);
+// Programs that were updated: their icons may be new ones.
+api.on('apps:icons', (ids) => {
+  for (const key of [...iconCache.keys()]) {
+    const at = key.lastIndexOf('@'), id = key.slice(0, at);
+    if (ids.includes(id)) { iconCache.delete(key); requestIcon(id, Number(key.slice(at + 1))); }
+  }
+});
 api.on('favorites:changed', (ids) => { state.favorites = ids; renderDash(); });
 
 // Another size of the dock or the app icons.

@@ -379,12 +379,14 @@ function watchShortcuts(fn) {
 
 function getCatalog() { return catalog; }
 
+const givenIcons = new Map(); // source -> cacheKey last given out
 const iconPending = new Map(); // cacheKey -> Promise (one extraction per icon at a time)
 
 async function iconFor(source) {
   if (!source) return null;
   await loadIconCache();
   const key = await iconKey(source);
+  givenIcons.set(source, key);
   if (iconCache.has(key)) return iconCache.get(key);
   // An update moved the program to another folder (Roblox, Discord): the picture it had, until the next scan finds it.
   if (key === source) for (const [k, url] of iconCache) if (k.startsWith(source + '|')) return url;
@@ -415,13 +417,15 @@ function fitIcon(img) {
     : img.resize({ height: ICON_PX, quality: 'best' });
 }
 
-// The icon scaled to exactly `px` pixels (never up), cached in memory per size.
-const sizedIcons = new Map();
+// The icon scaled to exactly `px` pixels (never up), cached in memory per size along with what it was made of: an
+// updated program brings a new one.
+const sizedIcons = new Map(); // source|px -> { base, out }
 async function iconAt(source, px) {
   const base = await iconFor(source);
   if (!base || !px) return base;
   const key = source + '|' + px;
-  if (sizedIcons.has(key)) return sizedIcons.get(key);
+  const made = sizedIcons.get(key);
+  if (made && made.base === base) return made.out;
   let out = base;
   try {
     const img = nativeImage.createFromDataURL(base);
@@ -430,8 +434,20 @@ async function iconAt(source, px) {
       out = (width >= height ? img.resize({ width: px, quality: 'best' }) : img.resize({ height: px, quality: 'best' })).toDataURL();
     }
   } catch { /* keep the original */ }
-  sizedIcons.set(key, out);
+  sizedIcons.set(key, { base, out });
   return out;
+}
+
+// Apps whose file has changed since their icon was given out.
+async function staleIcons() {
+  const ids = [];
+  await Promise.all(catalog.map(async (a) => {
+    const had = a.iconSource && givenIcons.get(a.iconSource);
+    if (!had) return;
+    const key = await iconKey(a.iconSource);
+    if (key !== had && key !== a.iconSource) ids.push(a.id); // (away just now: the picture it had stays)
+  }));
+  return ids;
 }
 
 // The icon of a running program: that of its shortcut, where it has one. (Some programs carry only a stock picture in
@@ -492,6 +508,7 @@ function pinnedIn(list, id) {
 
 // -> the ids of those that are in the catalog
 function loadFavorites() {
+  let first = false;
   try {
     const saved = JSON.parse(fs.readFileSync(favoritesFile(), 'utf8'));
     if (Array.isArray(saved)) pinned = saved.filter((id) => typeof id === 'string');

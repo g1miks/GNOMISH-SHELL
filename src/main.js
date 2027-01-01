@@ -1326,6 +1326,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   overviewOpen = false;
   systemSearch.rest();
   setTimeout(coverChanged, 50);
+  if (Date.now() - iconsLookedAt > ICONS_LOOK_MS) { iconsLookedAt = Date.now(); setTimeout(() => lookForNewIcons().catch(() => {}), 1500); }
   const gen = ++overviewGen;
   endLivePreviews();
   // "Focus on hover" stays paused until the overview is really gone: with the pointer still over it
@@ -2379,6 +2380,14 @@ function rescanSoon(ms) {
   clearTimeout(rescanTimer);
   rescanTimer = setTimeout(rescanCatalog, ms);
 }
+// A program that has updated itself may have a new icon: looked at after a scan, and now and then as the overview closes.
+const ICONS_LOOK_MS = 10 * 60000;
+let iconsLookedAt = Date.now();
+async function lookForNewIcons() {
+  iconsLookedAt = Date.now();
+  const ids = await apps.staleIcons();
+  if (ids.length) tellApps('apps:icons', ids);
+}
 async function rescanCatalog() {
   if (quitting) return;
   if (rescanBusy || fgFullscreen) { rescanSoon(CATALOG_RESCAN_DELAY); return; } // not next to a game
@@ -2386,6 +2395,7 @@ async function rescanCatalog() {
   try {
     const t0 = Date.now();
     const changed = await apps.refreshCatalog();
+    await lookForNewIcons();
     dlog('catalog rescan', (Date.now() - t0) + 'ms', 'changed=' + changed);
     if (!apps.storeAnswered() && ++storeTries < 4) rescanSoon(60000);
     // An uninstaller at work took the shortcut away already. The page hears of it before it gets the new list, or the

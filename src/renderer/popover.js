@@ -994,7 +994,7 @@ function fitWindow() {
 // Windows' notification centre, newest first. A click opens the app it came from and removes it;
 // the cross (or a middle click) only removes it; "Clear" removes them all.
 const notifList = $('#notif-list');
-const notifIconCache = new Map(); // appId or aumid -> data URL (null: none)
+const notifIconCache = new Map(); // appId or aumid -> data URL
 let notifKey = '';
 const NOTIF_ICON = Math.round(32 * (window.devicePixelRatio || 1));
 
@@ -1016,7 +1016,7 @@ async function notifIcon(n, holder) {
   let url = notifIconCache.get(key);
   if (url === undefined) {
     try { url = n.appId ? await api.appIcon(n.appId, NOTIF_ICON) : await api.notificationIcon(n.aumid, NOTIF_ICON); } catch { url = null; }
-    notifIconCache.set(key, url || null);
+    if (url) notifIconCache.set(key, url); // one that could not be read is asked for again the next time
   }
   if (!url) return;
   const img = new Image();
