@@ -1,8 +1,9 @@
 html.asleep body { display: none; } /* closed: nothing to paint (see sleepSoon in overview.js) */
 /* --glide: for what crosses the screen. It gathers speed first: with --ease-out a full-screen window went a fifth
    of its way in the first 16 ms and half of it in three frames, which looked like a jump, not a flight.
+   --lift: for the opening. The desktop sets off gently: with --glide a quarter of the way was behind it in three frames.
    --land: for what flies back to full size. With --glide it crept over its last pixels for a third of the time. */
-body { background: transparent; --open-ms: 340ms; --close-ms: 240ms; --glide: cubic-bezier(0.3, 0.4, 0.2, 1); --land: cubic-bezier(0.35, 0.2, 0.5, 1); --dash-icon: 50px; --app-icon: 72px; }
+body { background: transparent; --open-ms: 340ms; --close-ms: 240ms; --glide: cubic-bezier(0.3, 0.4, 0.2, 1); --lift: cubic-bezier(0.35, 0.2, 0.3, 1); --land: cubic-bezier(0.35, 0.2, 0.5, 1); --dash-icon: 50px; --app-icon: 72px; }
 
 #bg {
   position: fixed; inset: 0;
@@ -68,7 +69,7 @@ body.settled #workspace, body.settled .win { will-change: auto; }
 #wallpaper {
   position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
   background: #3a3a3a center / cover no-repeat;
-  transition: opacity 110ms linear;
+  transition: opacity 40ms linear;
 }
 /* The shadows of the card and of the previews come up once they have landed, as layers of their own that only fade: a
    shadow that grows is drawn anew in every frame, and the wallpaper or the window with it. */
@@ -80,8 +81,12 @@ body.settled #workspace, body.settled .win { will-change: auto; }
 body.settled :is(#workspace, .win)::before { opacity: 1; transition: opacity 200ms var(--ease); }
 body .win:is(.closing-win, .dragging)::before { opacity: 0; }
 /* At full size the card is the desktop itself: the window is transparent and the real desktop shows
-   through. The card's own wallpaper fades in as it starts to shrink, so it never replaces the real one in a single frame (see createOverview in main.js). */
+   through. The card's own wallpaper fades in as it starts to shrink, so it never replaces the real one in a single frame (see createOverview in main.js).
+   That is over before the card has got any smaller, and the backdrop follows at once: the desktop was seen twice, as it is
+   and growing smaller. */
 body.pre-open #wallpaper { opacity: 0; }
+body.opening #bg { transition: opacity 70ms linear 30ms; }
+body.opening :is(#workspace, .win) { transition-timing-function: var(--lift); }
 /* Back at full size the card, with the previews on it, gives way to the desktop and the windows themselves. All of
    it as one picture: faded one by one, the wallpaper shone through the previews that lie on it. And not before it is
    there: a little too small yet, it and the window itself were seen side by side. */

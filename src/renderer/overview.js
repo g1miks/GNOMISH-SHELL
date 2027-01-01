@@ -320,7 +320,7 @@ function placeWin(el, where) {
     const r = el._real;
     el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / p.w}, ${r.h / p.h})`;
   } else if (where === 'real') {
-    el.style.transform = `translate(${p.x}px, ${p.y + 40}px) scale(0.9)`; // minimized: fades in from below
+    el.style.transform = `translate(${p.x + p.w * 0.04}px, ${p.y + p.h * 0.04}px) scale(0.92)`; // minimized: fades in where it lies, growing a little
   } else {
     el.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }
@@ -2080,12 +2080,13 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
 // Once the previews have landed, they are redrawn crisp at their resting size (see overview.css).
 let settleTimer = null;
 let liveStart = null;
-function unsettle() { clearTimeout(settleTimer); clearTimeout(liveStart); body.classList.remove('settled'); }
+function unsettle() { clearTimeout(settleTimer); clearTimeout(liveStart); body.classList.remove('settled', 'opening'); }
 function settleSoon() {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
     if (!state.open || body.classList.contains('closing')) return;
     body.classList.add('settled');
+    body.classList.remove('opening');
     applyFlightThumbs();
     dropShot();
     paintDesks(); // the wallpaper may have moved on, or only now have its first frame
@@ -2098,6 +2099,7 @@ let pendingStart = null;
 function startOpening() {
   if (!state.open || !body.classList.contains('pre-open')) return;
   body.classList.remove('pre-open');
+  body.classList.add('opening');
   setWorkspaceTransform(state.mode === 'apps' ? 'small' : 'normal');
   placeAll('layout');
   settleSoon();

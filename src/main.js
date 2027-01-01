@@ -749,6 +749,9 @@ function createOverview() {
   });
 }
 
+// Not by Electron's own show() and hide(), see showAtOnce in win32.js. (isVisible() knows all the same.)
+const overviewHwnd = () => win32.hwndFromBuffer(overview.getNativeWindowHandle());
+const hideOverviewWindow = () => win32.hideAtOnce(overviewHwnd());
 // A page that has never been on the screen draws nothing ahead: the whole first opening after a start was drawn in its
 // flight. So it is on the screen once, for a moment, with nothing to be seen of it.
 let warming = null;
@@ -764,7 +767,7 @@ function endWarming() {
   clearTimeout(warming);
   warming = null;
   if (!alive(overview)) return;
-  overview.hide();
+  hideOverviewWindow();
   overview.setIgnoreMouseEvents(false);
   overview.setOpacity(1);
   freeVideoSoon();
@@ -1193,7 +1196,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   overviewClosingUntil = 0;
   // On another monitor than last time; still closing there, it goes at once.
   const moved = overviewBar() !== bar;
-  if (moved && overview.isVisible()) overview.hide();
+  if (moved && overview.isVisible()) hideOverviewWindow();
   overviewBarId = bar.id;
   if (popoverKind === null && !overview.isVisible()) rememberFocus();
   const fg = win32.foregroundWindow();
@@ -1257,8 +1260,8 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   if (gen !== overviewGen) return;
   leavingGame(fg);
   gameCover.lay(-1); // on top of everything, and then under the overview
-  overview.show();
-  gameCover.lay(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+  win32.showAtOnce(overviewHwnd());
+  gameCover.lay(overviewHwnd());
   overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
   setTimeout(() => {
     if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd] && !(gameShown && w.hwnd === fg)), gen);
@@ -1279,7 +1282,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
 
 // A game that leaves as the overview comes lies under it as a picture meanwhile (game-cover.js). One that was seen to
 // stay where it is needs none.
-const OPAQUE_AFTER_MS = 320; // overview.css: #bg, and Chromium fades the window itself in for 200 ms
+const OPAQUE_AFTER_MS = 320; // overview.css: #bg is, long before; but the flight is not disturbed
 const staying = new Set();
 function coverGame(hwnd, cap, place) {
   const mon = overviewBar().phys(), at = win32.monitorOfWindow(hwnd);
@@ -1446,7 +1449,7 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
         // (Unless the user has gone to another window meanwhile.)
         if (late && [0, win32.hwndFromBuffer(overview.getNativeWindowHandle())].includes(win32.foregroundWindow())) focusTarget();
         else if (covered) gameCover.drop();
-        overview.hide();
+        hideOverviewWindow();
         if (covered) uncoverGame(target);
         wakeWindowsSoon();
         resumeHoverWhenGone('overview', overview, () => !overviewOpen);

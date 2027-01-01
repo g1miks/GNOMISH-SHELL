@@ -294,6 +294,15 @@ function letClicksIn(hwnd) {
   if (inner) ShowWindow(inner, SW_SHOWNA);
 }
 
+// A window of ours shown and hidden without Chromium's doing. It fades a window in for 200 ms, and as long as that
+// lasts one sees through it; and told not to, it draws nothing for a whole second after each show.
+const SWP_SHOWWINDOW = 0x40, SWP_HIDEWINDOW = 0x80;
+function showAtOnce(hwnd) {
+  SetWindowPos(hwnd, -1 /* on top of everything */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  letClicksIn(hwnd);
+}
+function hideAtOnce(hwnd) { SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW); }
+
 // The process a window belongs to; 0 for a Store app, whose window is its host's (see appPath).
 function windowPid(hwnd) {
   if (/\\ApplicationFrameHost\.exe$/i.test(processPath(hwnd) || '')) return 0;
@@ -1398,6 +1407,8 @@ module.exports = {
   altHeld,
   mouseHeld,
   isMinimized,
+  showAtOnce,
+  hideAtOnce,
   restoredRect,
   stopSuperHook,
   explorerTray,
