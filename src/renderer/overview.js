@@ -130,6 +130,7 @@ function applyGeometry() {
   grid.style.height = geom.stageH - gridTop + 'px';
   body.classList.toggle('desks', !!geom.strip);
   ws.style.setProperty('--ws-gap', SIDE_GAP + 'px');
+  ws.style.setProperty('--small', geom.small.s);
   if (geom.strip) Object.assign($('#strip').style, { top: geom.strip.y + 'px', height: geom.strip.h + 'px' });
   if (typeof layoutStill === 'function') layoutStill();
 }

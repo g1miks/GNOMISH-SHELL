@@ -99,6 +99,21 @@ body.closing #workspace { opacity: 0; transition: transform var(--close-ms) var(
 .paper { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; background: #3a3a3a center / cover no-repeat; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); }
 .ws-side::after, .ws-thumb::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; transition: box-shadow 160ms var(--ease), background-color 160ms var(--ease); }
 .ws-side:hover::after { background: rgba(255, 255, 255, 0.06); }
+/* Over the app list the workspace under the pointer gets a white ring (3 px as seen: the row is scaled by --small) that
+   settles on it from outside. It only fades and shrinks, which the graphics card does: 3 ms of processor time each time
+   the pointer comes or goes, and none at rest. It waits until the row has arrived: the card shrinks away from under the pointer. */
+#windows::after, .ws-side::before {
+  content: ''; position: absolute; inset: 0; z-index: 1; border-radius: 18px; pointer-events: none;
+  box-shadow: 0 0 0 calc(3px / var(--small)) rgba(255, 255, 255, 0.95);
+  visibility: hidden; opacity: 0; transform: scale(1.05);
+  transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+}
+body.mode-apps:not(.closing) #windows::after, body.mode-apps:not(.closing) .ws-side::before {
+  visibility: visible;
+  transition: opacity 180ms var(--ease), transform 180ms var(--ease), visibility 0s var(--open-ms);
+}
+body.mode-apps.settled #windows:hover::after, body.mode-apps.settled .ws-side:hover::before { opacity: 1; transform: none; transition-duration: 140ms, 260ms, 0s; }
+body.mode-apps .ws-side:hover::after { background: none; }
 
 #strip {
   position: fixed; left: 0; right: 0; display: flex; justify-content: center; gap: 12px;
