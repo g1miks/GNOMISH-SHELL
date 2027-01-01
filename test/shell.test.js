@@ -147,16 +147,6 @@ test('processes: this one is found, with its file and command line', { skip: pro
   assert.deepEqual(processes.byName(['no such program.exe']), []);
 });
 
-test('microphone level: silence is empty, speech moves it, and it sinks slowly', () => {
-  const { levelOf, fall } = require('../src/mic-level');
-  assert.equal(levelOf(0), 0);
-  assert.equal(levelOf(0.001), 0); // the noise of a room
-  assert.equal(levelOf(1), 1);
-  assert.ok(levelOf(0.03) > 0.25 && levelOf(0.03) < levelOf(0.2) && levelOf(0.2) < 1);
-  assert.equal(fall(0.2, 0.9, 66), 0.9); // up at once
-  assert.ok(fall(0.9, 0, 66) > 0.7 && fall(0.9, 0, 200) < fall(0.9, 0, 66));
-  assert.equal(fall(0.05, 0, 66), 0);
-});
 test('end task: the program with its helpers, not what else it started', () => {
   const { family, canEnd } = require('../src/processes');
   const p = (pid, parent, name) => ({ pid, parent, name });

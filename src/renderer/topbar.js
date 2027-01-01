@@ -155,22 +155,15 @@ function renderCharges(st) {
 }
 addEventListener('prefs', () => renderCharges(charges));
 // The microphone, while a program listens to it (main process: audio.js). A click mutes it and back.
-// While it is listened to, the capsule's fill jumps with the sound; full when that is not measured
-// (animations switched off, or a microphone that does not tell).
-const MIC_H = 9.6; // the capsule's height in the icon
+// (The icon stays still: one that moved with the sound had the bar drawn up to 15 times a second while somebody
+// spoke, four times the work of all the rest of the shell.)
 let mic = null;
-let micLevel = null;
-function fillMic() {
-  const fill = $('#mic .fill');
-  if (fill) fill.setAttribute('transform', 'translate(0 ' + (micLevel === null ? 0 : (1 - micLevel) * MIC_H).toFixed(2) + ')');
-}
-api.on('mic:level', (level) => { micLevel = level; fillMic(); });
 function renderMic(st) {
   mic = st;
   const el = $('#mic');
   el.hidden = !st || !st.users.length || !shown('showMic');
   if (el.hidden) return;
-  if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.micLive; fillMic(); }
+  if (el.dataset.muted !== String(st.muted)) { el.dataset.muted = st.muted; el.innerHTML = st.muted ? ICONS.micOff : ICONS.mic; }
   el.classList.toggle('muted', st.muted);
   const words = tr('micTitle', st.muted, st.users.join(', '));
   el.tipView = { icon: st.muted ? ICONS.micOff : ICONS.mic, kind: st.muted ? 'off' : 'live', name: tr('tipMic', st.muted), sub: st.users.join(', ') + ' · ' + tr('tipMicClick', st.muted) };

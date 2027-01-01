@@ -415,7 +415,6 @@ class Bar {
     briefLookout();
     audio.watch([...bars.values()].some((b) => !b.away)); // who uses the microphone: only while a bar can show it
     const closingLeft = this === overviewBar() ? overviewClosingUntil - Date.now() : 0;
-    audio.beCalm(fullscreenAnywhere());
     this.stopFade();
     clearTimeout(this.leaveTimer);
     this.leaveTimer = null;
@@ -654,7 +653,6 @@ function setForegroundFullscreen(on) {
   fgTimer = null;
   const was = fgFullscreen;
   fgFullscreen = on;
-  audio.beCalm(fullscreenAnywhere());
   pauseHoverFocus('fullscreen', on);
   // The taskbar was left alone meanwhile (see applyTaskbar): put it out of sight again now.
   if (was && !on && taskbarHidden && !trayPeek && !fullscreenAnywhere() && win32.hideTaskbar()) dlog('taskbar re-hidden (bar back)');
@@ -2179,10 +2177,6 @@ function onStartMenu() {
 function savePref(patch) {
   try { prefsNow = prefs.write(patch); } catch (e) { console.error('cannot save prefs', e); }
 }
-// A bar out of sight is drawn all the same: only its end is told to that one.
-function micLevelToBars(level) { for (const b of bars.values()) if (level === null || !b.away) b.send('mic:level', level); }
-// The microphone's fill moves with the sound: measured only when its icon may be shown, and may move.
-const syncMicLevel = (p) => audio.meter(p.showMic && p.animations);
 function onPrefsChanged(next) {
   if (quitting) return;
   const spoke = prefsNow.language;
@@ -2199,7 +2193,6 @@ function onPrefsChanged(next) {
     applyHoverFocus();
   }
   battery.setLow(next.lowCharge);
-  syncMicLevel(next);
   syncSuperHook();
   briefLookout();
   syncDesktops();
@@ -2420,8 +2413,7 @@ app.whenReady().then(async () => {
     wifi.init(slog);
     battery.setLow(prefsNow.lowCharge);
     battery.start((st) => { toBars('battery:state', st); dlog('battery', JSON.stringify(st)); }, slog, path.join(app.getPath('userData'), 'battery.json'), warnLowCharge);
-    syncMicLevel(prefsNow);
-    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); }, micLevelToBars);
+    audio.init((st) => { toBars('mic:state', st); dlog('mic', JSON.stringify(st)); }, slog, (v) => { toBars('vol:state', v); dlog('volume icon', JSON.stringify(v)); });
     slog('overview and popover created at +' + Math.round(process.uptime() * 1000) + 'ms');
   };
   topbar.once('ready-to-show', () => { topbarShown = true; setTimeout(createRest, 0); startUpdates(); });
