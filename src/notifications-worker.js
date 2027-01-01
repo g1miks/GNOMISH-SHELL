@@ -35,23 +35,35 @@ function textsOf(notification) {
   });
   return out;
 }
+// Every question about a notification goes to another program, some ten of them for each. What it says does not change,
+// so it is read once; the list is asked for every other second while the calendar is open.
+let known = new Map(); // id and time -> what was read
 function read(n) {
+  const id = String(ask(n, 8, P.uint)), time = Math.round(Number(ask(n, 9, P.long)) / 1e4 - EPOCH_MS);
+  const key = id + '@' + time;
+  if (known.has(key)) return { key, item: known.get(key) };
   let texts = [];
   try { texts = using(n, 6, textsOf) || []; } catch { /* shown without them */ }
-  return {
-    id: String(ask(n, 8, P.uint)),
+  const item = {
+    id,
     app: orNone(() => using(n, 7, (info) => using(info, 8, (d) => text(d, 6)))),
     aumid: orNone(() => using(n, 7, (info) => text(info, 7))),
-    time: Math.round(Number(ask(n, 9, P.long)) / 1e4 - EPOCH_MS),
+    time,
     title: texts[0] || '',
     body: texts.slice(1).join('\n'),
   };
+  return { key, item };
 }
 async function all() {
   const l = await getListener();
   if (access !== ALLOWED) return [];
-  const items = [];
-  holding(await done(ask(l, 10, P.at, TOAST), P.object), (list) => each(list, (n) => holding(n, () => items.push(read(n)))));
+  const items = [], now = new Map();
+  holding(await done(ask(l, 10, P.at, TOAST), P.object), (list) => each(list, (n) => holding(n, () => {
+    const { key, item } = read(n);
+    items.push(item);
+    if (item.title) now.set(key, item); // (without one the reading may have failed)
+  })));
+  known = now;
   return items.sort((a, b) => b.time - a.time);
 }
 async function run({ cmd, which }) {

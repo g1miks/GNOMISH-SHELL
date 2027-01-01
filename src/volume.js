@@ -52,10 +52,15 @@ const PROTOS = {
   setDefault: proto(`int32 __stdcall SetDefaultEndpoint${N}(void *self, str16 id, int32 role)`),
   getMute: proto(`int32 __stdcall GetMute${N}(void *self, _Out_ int32 *mute)`),
 };
+// (Making a function of an address is the dear part, and leaves memory behind: done once for each.)
+const made = new Map(); // proto -> address -> function
 function method(obj, index, proto) {
-  const vtbl = koffi.decode(obj, 'void *');
-  const fn = koffi.decode(vtbl, 'void *', index + 1)[index];
-  return koffi.decode(fn, proto);
+  const at = koffi.decode(BigInt(koffi.decode(obj, 'uintptr')), index * 8, 'uintptr');
+  let known = made.get(proto);
+  if (!known) made.set(proto, known = new Map());
+  let fn = known.get(at);
+  if (!fn) known.set(at, fn = koffi.decode(BigInt(at), proto));
+  return fn;
 }
 const release = (obj) => { try { method(obj, 2, PROTOS.release)(obj); } catch { /* already gone */ } };
 
