@@ -16,7 +16,7 @@
     recStop: 'Stop recording', recStopKeys: 'Stop recording (Ctrl+Shift+Alt+R)', recStartKeys: 'Record the screen (Ctrl+Shift+Alt+R)',
 
     // the overview
-    typeToSearch: 'Type to search', searchWindows: 'Search Windows', searchApps: 'Search apps', findInWindows: 'Find in Windows', apps: 'Apps', nothingFound: 'No results', showApps: 'Show apps',
+    typeToSearch: 'Type to search', searchWindows: 'Search Windows', searchApps: 'Search apps', searching: 'Searching…', appsAndSettings: 'Apps and settings', files: 'Files', anApp: 'App', winSettings: 'Windows settings', winPanel: 'Control Panel', winSecurity: 'Windows Security', apps: 'Apps', nothingFound: 'No results', showApps: 'Show apps',
     page: (n) => 'Page ' + n, workspace: (n) => 'Workspace ' + n,
     open: 'Open', openAsAdmin: 'Open as administrator', newWindow: 'New window', pin: 'Pin to dock', unpin: 'Unpin from dock', hideApp: 'Hide from the app list',
     uninstall: 'Uninstall…', uninstallAsk: (name) => 'Uninstall ' + name + '?', uninstallOther: (app) => app + ' goes with it.',
@@ -80,7 +80,7 @@
     recStarting: 'Запись…', recSaving: 'Сохранение…', recSaved: 'Запись сохранена', recShow: 'Показать', recError: 'Ошибка записи',
     recStop: 'Остановить запись', recStopKeys: 'Остановить запись (Ctrl+Shift+Alt+R)', recStartKeys: 'Запись экрана (Ctrl+Shift+Alt+R)',
 
-    typeToSearch: 'Введите для поиска', searchWindows: 'Поиск в Windows', searchApps: 'Поиск приложений', findInWindows: 'Найти в Windows', apps: 'Приложения', nothingFound: 'Ничего не найдено', showApps: 'Показать приложения',
+    typeToSearch: 'Введите для поиска', searchWindows: 'Поиск в Windows', searchApps: 'Поиск приложений', searching: 'Ищу…', appsAndSettings: 'Приложения и параметры', files: 'Файлы', anApp: 'Приложение', winSettings: 'Параметры Windows', winPanel: 'Панель управления', winSecurity: 'Безопасность Windows', apps: 'Приложения', nothingFound: 'Ничего не найдено', showApps: 'Показать приложения',
     page: (n) => 'Страница ' + n, workspace: (n) => 'Рабочий стол ' + n,
     open: 'Открыть', openAsAdmin: 'Открыть от имени администратора', newWindow: 'Новое окно', pin: 'Закрепить на панели', unpin: 'Открепить от панели', hideApp: 'Скрыть из списка приложений',
     uninstall: 'Удалить с устройства…', uninstallAsk: (name) => 'Удалить «' + name + '»?', uninstallOther: (app) => 'Вместе с этим удалится «' + app + '».',

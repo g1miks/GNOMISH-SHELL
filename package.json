@@ -27,7 +27,7 @@
   ],
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/charge.test.js test/recording.test.js test/shell.test.js test/texts.test.js test/threads.test.js test/uninstall.test.js test/updater.test.js test/wifi.test.js",
+    "test": "node --test test/charge.test.js test/recording.test.js test/search.test.js test/shell.test.js test/texts.test.js test/threads.test.js test/uninstall.test.js test/updater.test.js test/wifi.test.js",
     "center": "electron . --center",
     "quit": "electron . --quit",
     "preview": "electron scripts/render-preview.js preview",

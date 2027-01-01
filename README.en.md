@@ -24,7 +24,7 @@ Requires 64-bit Windows 11 (x64). Windows 10 and ARM have not been tested.
 
 ## Features
 
-- **Overview and apps:** tap Win to see every window, live, so a video keeps playing; start typing to find an app, or click the magnifier in the field to look in Windows search instead; pin apps to the dock.
+- **Overview and apps:** tap Win to see every window, live, so a video keeps playing; start typing to find an app, or click the magnifier in the field to find Windows settings and files as well; pin apps to the dock.
 - **Workspaces** as in GNOME: thumbnails in the overview, windows dragged between them, always an empty one at the end. Win+PageUp and Win+PageDown switch, with Shift the window comes along. They are the real Windows desktops.
 - **Alt+Tab** in the same style, with live windows; the cross, a middle click, Delete or W closes one.
 - **Calendar** with Windows notifications and a media player.

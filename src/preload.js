@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('shellApi', {
   appIcon: invoke('apps:icon'),
   launchApp: invoke('apps:launch'),
   launchAsAdmin: invoke('apps:launch-admin'),
+  startSearch: invoke('search:start'),
+  searchSystem: invoke('search:find'),
+  openFound: invoke('search:open'),
   getFavorites: invoke('favorites:get'),
   setFavorites: invoke('favorites:set'),
   wallpaper: invoke('wallpaper:get'),
@@ -83,7 +86,7 @@ contextBridge.exposeInMainWorld('shellApi', {
     const allowed = ['bar:away', 'bar:open', 'frames:watch', 'overview:open', 'overview:shown', 'overview:close', 'overview:thumbs', 'overview:mode', 'overview:state', 'wallpaper:changed',
       'popover:show', 'popover:shown', 'popover:hide', 'popover:state', 'apps:ready', 'apps:removing', 'apps:removed', 'favorites:changed', 'tray:peek', 'media:state', 'notifications:state',
       'battery:state', 'layout:state', 'net:state', 'mic:state', 'vol:state', 'notice:show', 'notice:hide', 'rec:state', 'rec:start', 'rec:stop', 'prefs:changed',
-      'desks:state', 'overview:desks', 'overview:step', 'overview:front',
+      'desks:state', 'overview:desks', 'overview:step', 'overview:front', 'search:ready',
       'switcher:open', 'switcher:shown', 'switcher:select', 'switcher:row', 'switcher:thumb', 'switcher:shutting', 'switcher:remove', 'switcher:close'];
     if (!allowed.includes(channel)) throw new Error('unknown channel ' + channel);
     ipcRenderer.on(channel, (_e, payload) => fn(payload));

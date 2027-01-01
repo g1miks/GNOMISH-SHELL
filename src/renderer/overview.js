@@ -1086,12 +1086,8 @@ addEventListener('wheel', (e) => {
 }, { passive: true });
 
 // ================================================================ search
-function runSearch(raw) {
-  closeMenu(); // what it was asked from is not there any more
-  const q = raw.trim().toLowerCase();
-  if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
-  if (state.mode !== 'search') setMode('search');
-  if (inWindows) return offerWindows();
+// The apps whose name has it, the best first: [how well (0 is best), app]
+function matchApps(q) {
   const scored = [];
   for (const a of state.catalog) {
     if (ghosts.has(a.id)) continue;
@@ -1102,8 +1098,15 @@ function runSearch(raw) {
     else if (n.includes(q)) s = 2;
     if (s >= 0) scored.push([s, a]);
   }
-  scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, TEXTS.lang));
-  state.results = scored.slice(0, 16).map((x) => x[1]);
+  return scored.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name, TEXTS.lang));
+}
+function runSearch(raw) {
+  closeMenu(); // what it was asked from is not there any more
+  const q = raw.trim().toLowerCase();
+  if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
+  if (state.mode !== 'search') setMode('search');
+  if (inWindows) return void searchSystem();
+  state.results = matchApps(q).slice(0, 16).map((x) => x[1]);
   const list = $('#results-list');
   list.textContent = '';
   // Only results that were not shown for the previous keystroke animate in.
@@ -1122,8 +1125,8 @@ function runSearch(raw) {
 let prevResultIds = [];
 $('#search-input').addEventListener('input', (e) => runSearch(e.target.value));
 
-// The magnifier switches between the apps and Windows' own search, for settings and documents. That one opens in its own
-// window with what was typed; here there is only the tile that leads to it (Enter). Each opening starts with the apps.
+// The magnifier switches between the apps and all of Windows: its settings and the files as well (syssearch.js finds them).
+// Each opening starts with the apps.
 const searchIcon = $('#search-icon');
 searchIcon.innerHTML = ICONS.search + ICONS.searchWindows;
 let inWindows = false;
@@ -1131,28 +1134,72 @@ function searchIn(windows) {
   const input = $('#search-input');
   inWindows = windows;
   body.classList.toggle('search-windows', windows);
+  for (const box of [foundHere, foundFiles]) { box.replaceChildren(); box.parentElement.hidden = true; }
+  $('#no-results').textContent = tr('nothingFound');
   input.dataset.tPlaceholder = windows ? 'searchWindows' : 'typeToSearch';
   input.placeholder = tr(input.dataset.tPlaceholder);
   searchIcon.dataset.tLabel = windows ? 'searchApps' : 'searchWindows'; // what a click does
   searchIcon.setAttribute('aria-label', tr(searchIcon.dataset.tLabel));
 }
-function offerWindows() {
-  const list = $('#results-list');
-  prevResultIds = [];
-  state.results = [];
-  if (!list.querySelector('.to-windows')) {
-    const b = document.createElement('button');
-    b.className = 'app to-windows';
-    b.innerHTML = `<span class="ic">${ICONS.searchWindows}</span><span class="label"></span>`;
-    b.lastChild.textContent = tr('findInWindows');
-    b.addEventListener('click', () => api.system('open:search', $('#search-input').value.trim()));
-    list.replaceChildren(b);
-    comeIn(b, 'translateY(10px) scale(0.92)', 300, 0);
-  }
-  $('#results').classList.remove('empty');
+const typed = () => $('#search-input').value.trim();
+const [foundHere, foundFiles] = [...document.querySelectorAll('.found-rows')];
+let seeking = false, askAgain = false;
+// One question at a time: what was typed while it was on its way is asked as soon as the answer is there.
+async function searchSystem() {
+  if (seeking) return;
+  seeking = true;
+  try {
+    for (let done = null; inWindows && state.open && typed() && (typed() !== done || askAgain);) {
+      const q = done = typed();
+      askAgain = false;
+      const found = await api.searchSystem(q);
+      if (inWindows && state.mode === 'search' && typed() === q) showFound(q, found);
+    }
+  } finally { seeking = false; }
+}
+function foundRow(x) {
+  const b = document.createElement('button');
+  b.className = 'found';
+  b.dataset.key = x.key;
+  let sign;
+  if (x.app) sign = iconSlot(x.app.id, x.name, null, 32);
+  else if (x.icon) { sign = document.createElement('span'); sign.className = 'ic'; setIconImg(sign, x.icon); }
+  else { sign = document.createElement('span'); sign.className = 'sign'; sign.textContent = x.glyph || (x.folder ? '\uE8B7' : x.where === undefined ? '\uE713' : '\uE8A5'); } // a folder, a cogwheel, a sheet
+  const name = document.createElement('b'), where = document.createElement('small');
+  name.textContent = x.name;
+  where.textContent = x.about;
+  b.append(sign, name, where);
+  b.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+  b.addEventListener('click', () => (x.app ? api.launchApp(x.app.id) : api.openFound(x.key)));
+  return b;
+}
+// The rows that stay are the same elements as before; only new ones come in.
+function fillFound(box, items) {
+  const had = new Map([...box.children].map((el) => [el.dataset.key, el]));
+  let n = 0;
+  box.replaceChildren(...items.map((x) => {
+    if (had.has(x.key)) return had.get(x.key);
+    const el = foundRow(x);
+    comeIn(el, 'translateY(8px)', 220, 18 * n++);
+    return el;
+  }));
+  box.parentElement.hidden = !items.length;
+}
+const FOUND_ROWS = 8;
+function showFound(q, { settings, files, reading }) {
+  const KIND = { page: 'winSettings', panel: 'winPanel', security: 'winSecurity' };
+  const own = matchApps(q.toLowerCase()).filter((x) => x[0] < 2).slice(0, 3).map(([, a]) => ({ key: 'a:' + a.id, app: a, name: a.name, about: tr('anApp') }));
+  const names = new Set(own.map((x) => x.name.toLowerCase())); // the Control Panel is an app as well
+  const rest = settings.filter((x) => !names.has(x.name.toLowerCase())).map((x) => ({ ...x, about: x.page || tr(KIND[x.kind] || 'winPanel') }));
+  fillFound(foundHere, [...own, ...rest].slice(0, FOUND_ROWS));
+  fillFound(foundFiles, files.map((x) => ({ ...x, about: x.where })));
+  const none = !foundHere.firstChild && !foundFiles.firstChild;
+  $('#results').classList.toggle('empty', none);
+  if (none) $('#no-results').textContent = tr(reading ? 'searching' : 'nothingFound');
   state.selected = 0;
   renderSelection();
 }
+api.on('search:ready', () => { askAgain = true; searchSystem(); }); // the names of the settings have been read
 searchIcon.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
 searchIcon.addEventListener('mouseenter', () => showTooltip(searchIcon, tr(searchIcon.dataset.tLabel)));
 searchIcon.addEventListener('mouseleave', hideTooltip);
@@ -1160,6 +1207,7 @@ searchIcon.addEventListener('click', (e) => {
   e.preventDefault();
   hideTooltip();
   searchIn(!inWindows);
+  if (inWindows) api.startSearch(); // it wakes up while the first letters are typed
   const input = $('#search-input');
   if (input.value.trim()) runSearch(input.value);
   input.focus();
@@ -1167,7 +1215,7 @@ searchIcon.addEventListener('click', (e) => {
 
 // ================================================================ keyboard selection
 function selectable() {
-  if (state.mode === 'search') return [...$('#results-list').children];
+  if (state.mode === 'search') return inWindows ? [...foundHere.children, ...foundFiles.children] : [...$('#results-list').children];
   if (state.mode === 'apps') return appsOn($('#pages').children[state.page]);
   return orderedWindows().map((w) => $('#windows').querySelector(`.win[data-hwnd="${w.hwnd}"]`)).filter(Boolean);
 }
@@ -1181,6 +1229,10 @@ function moveSelection(dx, dy) {
   if (state.mode === 'apps' && state.selected < 0 && !items.length) return;
   const step = state.mode === 'apps' ? state.cols : state.mode === 'search' ? Math.max(1, Math.floor($('#results-list').clientWidth / 132)) : 1;
   let i = state.selected < 0 ? 0 : state.selected + dx + dy * step;
+  if (state.mode === 'search' && inWindows) { // two columns, one list: up and down go through it all
+    const left = foundHere.children.length, at = Math.max(0, state.selected);
+    i = !dx || !left || left === items.length ? at + dy : dx > 0 ? (at < left ? left + at : at) : (at < left ? at : Math.min(at - left, left - 1));
+  }
   if (state.mode === 'apps') {
     if (i >= items.length && state.page < state.pages.length - 1) { goPage(state.page + 1); i = 0; }
     else if (i < 0 && state.page > 0) { goPage(state.page - 1); i = selectable().length - 1; }

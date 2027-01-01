@@ -19,6 +19,7 @@ const processes = require('./processes');
 const uninstall = require('./uninstall');
 const media = require('./media');
 const notifications = require('./notifications');
+const { makeSystemSearch } = require('./syssearch');
 const recorder = require('./recorder');
 const prefs = require('./prefs');
 const { tr } = require('./i18n');
@@ -1323,6 +1324,7 @@ const OVERVIEW_CLOSE_MS = 295; // overview.css: until the preview has given way 
 function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!overviewOpen) return Promise.resolve();
   overviewOpen = false;
+  systemSearch.rest();
   setTimeout(coverChanged, 50);
   const gen = ++overviewGen;
   endLivePreviews();
@@ -1949,7 +1951,7 @@ const SYSTEM_TOOLS = {
   apps: 'ms-settings:appsfeatures', power: 'ms-settings:powersleep', about: 'ms-settings:about', network: 'ms-settings:network', settings: 'ms-settings:',
   events: system32('eventvwr.msc'), devices: system32('devmgmt.msc'), disks: system32('diskmgmt.msc'), computer: system32('compmgmt.msc'),
 };
-async function openSystemTool(name, text) {
+async function openSystemTool(name) {
   closePopover({ restore: false });
   if (name === 'terminal-admin') {
     const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
@@ -1962,7 +1964,6 @@ async function openSystemTool(name, text) {
   let ok = true;
   if (to) ok = to.startsWith('ms-') ? await shell.openExternal(to).then(() => true, () => false) : !(await shell.openPath(to));
   else if (name === 'explorer') ok = await win32.shellExecuteAsync('explorer.exe');
-  else if (name === 'search') ok = await openWindowsSearch(String(text || ''));
   else if (name === 'run') win32.showRun();
   else if (name === 'desktop') win32.showDesktop();
   // Windows Terminal comes with Windows 11; without it, PowerShell.
@@ -1970,20 +1971,28 @@ async function openSystemTool(name, text) {
   if (!ok) slog('did not open:', name);
   return ok;
 }
-// The icon in the overview's search: Windows' own, with what was typed so far.
-async function openWindowsSearch(text) {
-  win32.pressSearch();
-  for (const t0 = Date.now(); Date.now() - t0 < 1000; await new Promise((r) => setTimeout(r, 15))) {
-    if (!win32.isStartOrSearch(win32.foregroundWindow())) continue;
-    if (text) win32.typeText(text);
-    return true;
-  }
-  // An anti-cheat lets no keys through that come from a program: Explorer searches the files at least.
-  slog('Windows search did not come up; Explorer instead');
-  return win32.shellExecuteAsync('explorer.exe', text ? `"search-ms:query=${encodeURIComponent(text)}"` : '');
-}
-ipcMain.handle('system:action', async (_e, action, text) => {
-  if (action.startsWith('open:')) return openSystemTool(action.slice(5), text);
+// "Search Windows" in the overview: settings and files, found and shown there (see syssearch.js).
+const systemSearch = makeSystemSearch({
+  get keep() { return path.join(app.getPath('userData'), 'settings-names.json'); },
+  icon: async (file) => { const img = await app.getFileIcon(file, { size: 'normal' }); return img.isEmpty() ? null : img.toDataURL(); },
+  openPath: (file) => shell.openPath(file),
+  openAddress: (url) => shell.openExternal(url).then(() => true, () => false),
+  run: (file, params) => win32.shellExecuteAsync(file, params),
+  log: (...a) => slog(...a),
+});
+systemSearch.onReady(() => { if (alive(overview)) overview.webContents.send('search:ready'); });
+ipcMain.handle('search:start', () => systemSearch.start());
+ipcMain.handle('search:find', (_e, text) => systemSearch.find(text));
+ipcMain.handle('search:open', async (_e, key) => {
+  const what = systemSearch.what(key);
+  if (!what) return false;
+  await hideOverview({ restore: false });
+  const ok = await systemSearch.open(what);
+  if (!ok) slog('did not open:', key);
+  return ok;
+});
+ipcMain.handle('system:action', async (_e, action) => {
+  if (action.startsWith('open:')) return openSystemTool(action.slice(5));
   const run = (cmd, args) => execFile(cmd, args, { windowsHide: true });
   switch (action) {
     case 'taskmgr': {
@@ -2296,6 +2305,7 @@ function cleanup() {
   watchMedia(false);
   media.stop();
   notifications.stop();
+  systemSearch.stop();
   restoreTaskbar(true);
   applyHoverFocus(); // quitting: back to the system's own setting
   settings.running = false;
