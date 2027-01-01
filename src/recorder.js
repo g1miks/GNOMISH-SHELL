@@ -3,6 +3,7 @@
 // hidden page (Chromium's MediaRecorder, renderer/recorder.js); every second it hands over what it
 // has encoded and that is appended to the file here, so a long recording never piles up in memory.
 // Once it is over the MP4 gets a proper header (mp4-finish.js): without it Telegram showed 2 seconds of 36.
+// A recording cut off by a restart or a power cut gets its header at the next start: a note names the file meanwhile.
 //
 // State, as the top bar's island and the quick-settings button show it:
 //   idle -> starting -> recording -> stopping -> saved (a few seconds) -> idle
@@ -58,10 +59,28 @@ function fileName(ext) {
   return tr('recFile', `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`) + '.' + ext;
 }
 
+const noteFile = () => path.join(app.getPath('userData'), 'recording.txt');
+const readNote = () => fs.promises.readFile(noteFile(), 'utf8').catch(() => '');
+
+// The end of a file, however its recording ended. -> false: nothing is in it, and it is gone
+async function complete(saved) {
+  let size = 0;
+  try { size = (await fs.promises.stat(saved)).size; } catch { /* missing */ }
+  if (!size) await fs.promises.rm(saved, { force: true }).catch(() => {});
+  else if (saved.endsWith('.mp4')) {
+    const t = Date.now();
+    // Failing that, it stays as it was: it plays, only its length is told wrong by some programs.
+    try { const s = await mp4.finish(saved); log(`recording finished: ${s} s long, header in ${Date.now() - t}ms`); } catch (e) { log('recording header failed: ' + e.message); }
+  }
+  if (await readNote() === saved) await fs.promises.rm(noteFile(), { force: true }).catch(() => {}); // (not that of a newer one)
+  return !!size;
+}
+
 let log = () => {};
 function init(preload, logFn) {
   preloadPath = preload;
   if (logFn) log = logFn;
+  readNote().then((cut) => { if (cut && cut !== file) { log('a recording was cut off: ' + path.basename(cut)); return complete(cut); } });
 
   const fromPage = (e) => page && !page.isDestroyed() && e.sender === page.webContents;
 
@@ -73,6 +92,7 @@ function init(preload, logFn) {
       file = path.join(folder(), fileName(ext === 'mp4' ? 'mp4' : 'webm'));
       out = fs.createWriteStream(file);
       begun = false;
+      fs.writeFile(noteFile(), file, () => {});
       out.on('error', (err) => fail(tr('recCannotSave'), err));
     } catch (err) {
       return fail(tr('recCannotSave'), err);
@@ -154,17 +174,7 @@ function finish() {
   out = null;
   const done = async () => {
     closePage();
-    let ok = false;
-    try { ok = !!saved && fs.statSync(saved).size > 0; } catch { /* missing */ }
-    if (!ok) {
-      if (saved) fs.rm(saved, { force: true }, () => {});
-      return fail(tr('recEmpty'), new Error('no data'));
-    }
-    if (saved.endsWith('.mp4')) {
-      const t = Date.now();
-      // Failing that, it stays as it was: it plays, only its length is told wrong by some programs.
-      try { const s = await mp4.finish(saved); log(`recording finished: ${s} s long, header in ${Date.now() - t}ms`); } catch (e) { log('recording header failed: ' + e.message); }
-    }
+    if (!saved || !(await complete(saved))) return fail(tr('recEmpty'), new Error('no data'));
     settle({ status: 'saved', file: saved });
   };
   if (stream) stream.end(done); else done();
@@ -175,7 +185,7 @@ function fail(message, err) {
   clearTimeout(startTimer);
   clearTimeout(stopTimer);
   const broken = file;
-  if (out) { const s = out; out = null; s.end(() => { try { if (broken && fs.statSync(broken).size === 0) fs.rmSync(broken, { force: true }); } catch { /* gone */ } }); }
+  if (out) { const s = out; out = null; s.end(() => complete(broken)); } // what there is of it is kept
   closePage();
   settle({ status: 'error', message, detail: err ? String(err.message || err) : '' });
 }

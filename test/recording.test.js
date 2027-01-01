@@ -47,6 +47,23 @@ test('a recording tells its whole length, and its frames are found', async () =>
   assert.equal(data.toString('latin1', field(data, 'stco', 3), field(data, 'stco', 3) + 7), 'cddddee');
 });
 
+// As much of Electron as the recorder needs to start.
+test('a recording cut off by a restart is finished at the next start', async () => {
+  const Module = require('module'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomish-cut-')), load = Module._load;
+  const file = path.join(dir, 'cut.mp4'), note = path.join(dir, 'recording.txt');
+  fs.writeFileSync(file, Buffer.concat([...withRoom(Buffer.concat([ftyp, moov])), piece(0, ['aa', 'bbb']), piece(200, ['c'])]));
+  fs.writeFileSync(note, file);
+  Module._load = function (name, ...rest) { return name === 'electron' ? { app: { getPath: () => dir, getLocale: () => 'en' }, ipcMain: { on() {}, handle() {} } } : load.call(this, name, ...rest); };
+  try {
+    const recorder = require('../src/recorder');
+    recorder.init('', () => {});
+    for (let i = 0; i < 200 && fs.existsSync(note); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(fs.existsSync(note), false, 'done, and forgotten');
+    assert.equal(field(fs.readFileSync(file), 'mvhd', 4), 300);
+    assert.equal(recorder.busy(), false);
+  } finally { Module._load = load; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a recording without room in front, or cut off, is finished as well', async () => {
   const whole = piece(200, ['c', 'dddd', 'ee']);
   const { seconds, data } = await made([ftyp, moov, piece(0, ['aa', 'bbb']), whole.subarray(0, whole.length - 3)]);
