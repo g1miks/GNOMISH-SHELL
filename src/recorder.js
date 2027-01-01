@@ -108,7 +108,7 @@ function init(preload, logFn) {
   });
 
   ipcMain.on('rec:end', (e) => {
-    if (!fromPage(e)) return;
+    if (!fromPage(e) || !out) return; // (ended already: its page took too long to say so)
     finish();
   });
 
