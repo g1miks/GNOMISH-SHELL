@@ -25,6 +25,7 @@ const prefs = require('./prefs');
 const { tr } = require('./i18n');
 const corner = require('./corner');
 const livePreviews = require('./live-previews');
+const gameCover = require('./game-cover');
 const makeSwitcher = require('./switcher');
 const makeDesktops = require('./desktops');
 const loadedAt = Date.now();
@@ -1238,6 +1239,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
       gameShown = game && !!cap.data;
       shotTimes = ` (${cap.width}x${cap.height} asked ${cap.times[0] - T0}, drawn ${cap.times[1] - T0}, sent ${cap.times[2] - T0}, kept ${!!cap.data})`;
       if (cap.data) setTimeout(() => keepFront(cap, game), game ? THUMBS_AFTER_MS : 0);
+      if (gameShown && gen === overviewGen && !overview.isVisible() && !staying.has(fg)) coverGame(fg, cap, place);
     } else if (cap && gen === overviewGen) {
       const img = nativeImage.createFromBitmap(cap.data, { width: cap.width, height: cap.height });
       picture = { url: 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64'), w: cap.width, h: cap.height };
@@ -1253,7 +1255,9 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   const T2 = Date.now();
   if (gen !== overviewGen) return;
   leavingGame(fg);
+  gameCover.lay(-1); // on top of everything, and then under the overview
   overview.show();
+  gameCover.lay(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
   setTimeout(() => {
     if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd] && !(gameShown && w.hwnd === fg)), gen);
@@ -1262,6 +1266,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   // free), fading in while it opens — not before it, over the game, and not a second later.
   if (bar.away) bar.setAway(false);
   setForegroundFullscreen(false);
+  if (game || gameCover.game()) afterGame(gameCover.game() || fg, gen);
   const fgOk = win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.focus();
   dlog('overview shown; windows=' + windows.length, 'ready=' + ok, 'foreground=' + fgOk, 'visible=' + overview.isVisible());
@@ -1269,6 +1274,37 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   health.count('overviewOpens');
   if (Date.now() - T0 > 400) health.log(`slow overview open: windows by ${tWindows}ms, front picture by ${T1 - T0}ms, renderer ready ${T2 - T1}ms (ok=${ok}), show+focus ${Date.now() - T2}ms`);
   setTimeout(() => overviewOpen && debugSnapshot('open-' + Date.now()), 1500);
+}
+
+// A game that leaves as the overview comes lies under it as a picture meanwhile (game-cover.js). One that was seen to
+// stay where it is needs none.
+const OPAQUE_AFTER_MS = 320; // overview.css: #bg, and Chromium fades the window itself in for 200 ms
+const staying = new Set();
+function coverGame(hwnd, cap, place) {
+  const mon = overviewBar().phys(), at = win32.monitorOfWindow(hwnd);
+  if (!at || !samePoint(mon, at.mon) || cap.width !== mon.right - mon.left || cap.height !== mon.bottom - mon.top) return;
+  gameCover.make(hwnd, cap, mon, screen.dipToScreenRect(null, place).y - mon.top);
+}
+function afterGame(hwnd, gen) {
+  setTimeout(() => { if (gen === overviewGen) gameCover.lift(); }, OPAQUE_AFTER_MS);
+  setTimeout(() => {
+    if (gen !== overviewGen || !alive(overview) || !overview.isFocused()) return;
+    if (win32.isMinimized(hwnd)) { staying.delete(hwnd); return; }
+    staying.add(hwnd);
+    gameCover.drop();
+  }, 400);
+}
+// The game is back in front of its picture, which goes once the game draws again.
+const GAME_DRAWS_MS = 150;
+function uncoverGame(hwnd) {
+  const t0 = Date.now();
+  let back = 0;
+  const look = () => {
+    if (overviewOpen || gameCover.game() !== hwnd) return;
+    if (!back && !win32.isMinimized(hwnd)) back = Date.now();
+    if (Date.now() - (back || t0) > (back ? GAME_DRAWS_MS : 1500)) gameCover.drop(); else setTimeout(look, 30);
+  };
+  look();
 }
 
 const THUMBS_AFTER_MS = 160; // most of the way is behind them by then
@@ -1362,8 +1398,11 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   // finds, and not the moved one: the focus would take the user along to its workspace.)
   if (!target && restore && desktops.state) target = topWindow() || (win32.desktopHost() || {}).hwnd || 0;
   // A game takes the graphics card for itself the moment it is in front: with it still under the overview, the flight
-  // back came down to a dozen frames a second. So it gets the focus as the flight lands.
-  const late = target && overview.isVisible() && win32.coversMonitor(target);
+  // back came down to a dozen frames a second. So it gets the focus as the flight lands. (One that minimized itself has
+  // its picture there until then.)
+  const covered = !!target && target === gameCover.game() && overview.isVisible() && win32.isMinimized(target);
+  if (covered) gameCover.lay(win32.hwndFromBuffer(overview.getNativeWindowHandle())); else gameCover.drop();
+  const late = target && overview.isVisible() && (covered || win32.coversMonitor(target));
   const focusTarget = () => {
     const tf = Date.now();
     const ok = bringForward(target);
@@ -1390,7 +1429,9 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
       if (gen === overviewGen && !overviewOpen && alive(overview)) {
         // (Unless the user has gone to another window meanwhile.)
         if (late && [0, win32.hwndFromBuffer(overview.getNativeWindowHandle())].includes(win32.foregroundWindow())) focusTarget();
+        else if (covered) gameCover.drop();
         overview.hide();
+        if (covered) uncoverGame(target);
         wakeWindowsSoon();
         resumeHoverWhenGone('overview', overview, () => !overviewOpen);
       }

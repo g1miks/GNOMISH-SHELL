@@ -1599,7 +1599,12 @@ function sizeWallpaperCanvas() {
   canvasOf = here;
   wpCanvas.width = w; // (this clears it: the caller draws again, if there is a video to draw)
   wpCanvas.height = h;
-  canvasHasPicture = false;
+  if (from) {
+    const k = Math.max(w / from.width, h / from.height);
+    wpCtx.drawImage(from, (w - from.width * k) / 2, (h - from.height * k) / 2, from.width * k, from.height * k);
+  }
+  canvasHasPicture = !!own;
+  paintedOver = null;
   return true;
 }
 
@@ -2053,8 +2058,9 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
   const imgs = [...document.querySelectorAll('#windows img.thumb')];
   await upTo(Promise.all(imgs.map((i) => i.decode().catch(() => {}))), 120);
   // After a pause the graphics card has to prepare everything anew, and that went on into the flight. The frame after
-  // next is not begun before this one is drawn, so then the overview is ready indeed. (Otherwise it is by now.)
-  if (cold) await upTo(new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), 40);
+  // next is not begun before this one is drawn, so then the overview is ready indeed. (Otherwise it is by now, but not
+  // over a game: the picture of it was missing from the first frame, which was a dark flash.)
+  if (cold || light) await upTo(new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), 40);
   if (!state.open || pendingStart !== startOpening) return;
   // The main process shows the window once this frame is laid out, then sends 'overview:shown'.
   api.ready(token);
