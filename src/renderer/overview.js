@@ -2132,7 +2132,11 @@ try { new PerformanceObserver((l) => l.getEntries().forEach((e) => console.log(`
 // window was shown, and matches the screen). Waiting two frames, as before, held that state still
 // for up to 150 ms when the GPU was busy with a game. Frames can be late right after a show, so a
 // timer makes sure the overview never stays stuck in its start state.
-api.on('overview:shown', () => {
+// token: the main process waits for the first frame to be on the screen. Nothing says when it is, but with some of them
+// not put there yet no more are asked for: the fifth comes only then.
+const FRAMES_UNSEEN = 5;
+api.on('overview:shown', (token) => {
+  if (token) { let n = 0; const next = () => { if (++n < FRAMES_UNSEEN) requestAnimationFrame(next); else api.ready(token); }; requestAnimationFrame(next); }
   sampleFrames('open');
   farewellSoon(750); // of a program on the dock that went while the overview was closed
   const run = pendingStart;

@@ -745,7 +745,10 @@ function createOverview() {
       // Another workspace (Ctrl+Win+arrow): Windows gave the focus to a window there. The overview stays.
       if (left() && Date.now() > deskSwitchUntil && desktops.state) await desktops.refresh();
       if (!left()) return;
-      if (Date.now() < deskSwitchUntil) keepOverviewInFront(); else hideOverview({ restore: false });
+      if (Date.now() < deskSwitchUntil) { keepOverviewInFront(); return; }
+      // The game under it took the focus and stayed minimized: then it is to be seen as well.
+      const fg = win32.foregroundWindow();
+      hideOverview({ restore: false, activate: fg && fg === previousFocus && win32.isMinimized(fg) ? fg : 0 });
     }, 120);
   });
 }
@@ -849,15 +852,18 @@ function keepOverviewInFront() {
 }
 // A game in real fullscreen minimizes itself as soon as another window has the focus, and Windows then brings forward
 // whatever lies under it. When that came after the overview (or a menu) had taken the focus, it closed, as if the user
-// had gone to that window, and the game was gone. So the focus is taken back: once, and not from under a click.
-const GAME_LEAVES_MS = 1000;
-let leftGame = null; // { hwnd, until }
-function leavingGame(hwnd) { if (hwnd && win32.coversMonitor(hwnd)) leftGame = { hwnd, until: Date.now() + GAME_LEAVES_MS }; }
+// had gone to that window, and the game was gone. So the focus is taken back, and not from under a click. More than
+// once: CS2, left again a second after it came back, takes the focus itself up to three times, minimized as it is.
+const GAME_LEAVES_MS = 2000, GAME_LEAVES_TIMES = 6;
+let leftGame = null; // { hwnd, until, times }
+function leavingGame(hwnd) { if (hwnd && win32.coversMonitor(hwnd)) leftGame = { hwnd, until: Date.now() + GAME_LEAVES_MS, times: GAME_LEAVES_TIMES }; }
 // win has lost the focus. -> whether it was that; then it gets it back in a moment (Windows is still busy with the other
 // window), if it is open still. otherwise: it could not be had.
 function backFromGame(win, open, otherwise) {
-  if (!leftGame || Date.now() > leftGame.until || !win32.isMinimized(leftGame.hwnd) || win32.mouseHeld()) return false;
-  leftGame = null;
+  if (!leftGame || !leftGame.times || Date.now() > leftGame.until || win32.mouseHeld()) return false;
+  // (For a moment before it minimizes itself nobody has the focus.)
+  if (!win32.isMinimized(leftGame.hwnd) && win32.foregroundWindow()) return false;
+  leftGame.times--;
   health.count('backFromGame');
   setTimeout(() => {
     if (quitting || !alive(win) || !open() || win.isFocused()) return;
@@ -1090,6 +1096,8 @@ function onWindowEvent(kind, hwnd) {
 }
 async function snapshotWindow(hwnd, now) {
   if (ownHwnds().includes(hwnd) || !win32.isTaskWindow(hwnd)) return;
+  // A game that minimizes itself is not to be asked for anything while it gives the screen back.
+  if (now && thumbCache.has(hwnd) && win32.looksLikeGame(hwnd)) return;
   // A game or video being left: drawing it into a picture would hold it up in the very moment of the switch
   // (and games often do not answer, which cost the helper its life). The picture it has will do; the first
   // one is taken a little later, when things have settled.
@@ -1263,15 +1271,23 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   gameCover.lay(-1); // on top of everything, and then under the overview
   win32.showAtOnce(overviewHwnd());
   gameCover.lay(overviewHwnd());
-  overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
+  // The flight starts now; the rest can be done meanwhile. While a game in real fullscreen gives the screen back,
+  // moving the bar and taking the focus hold this thread up for 50-100 ms, and the page's first frame is not put on the
+  // screen without it: so that frame comes first.
+  const flying = game ? rendererReady(FIRST_FRAME_MS) : null;
+  overview.webContents.send('overview:shown', flying ? flying.token : 0);
   setTimeout(() => {
     if (gen === overviewGen && overviewOpen) captureThumbnails(windows.filter((w) => cached[w.hwnd] && !(gameShown && w.hwnd === fg)), gen);
   }, THUMBS_AFTER_MS);
+  if (game || gameCover.game()) afterGame(gameCover.game() || fg, gen);
+  if (flying) {
+    await flying.promise;
+    if (gen !== overviewGen || !overviewOpen || !alive(overview)) return;
+  }
   // Opened over a game or a video: the bar comes back with the overview (which leaves its strip
   // free), fading in while it opens — not before it, over the game, and not a second later.
   if (bar.away) bar.setAway(false);
   setForegroundFullscreen(false);
-  if (game || gameCover.game()) afterGame(gameCover.game() || fg, gen);
   const fgOk = win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.focus();
   dlog('overview shown; windows=' + windows.length, 'ready=' + ok, 'foreground=' + fgOk, 'visible=' + overview.isVisible());
@@ -1318,6 +1334,7 @@ function uncoverGame(hwnd) {
   look();
 }
 
+const FIRST_FRAME_MS = 60;
 const THUMBS_AFTER_MS = 160; // most of the way is behind them by then
 // The first picture ever of a window; kept only if the usual capture fails (games PrintWindow draws black).
 function keepFront(cap, anew = false) {
