@@ -1058,7 +1058,7 @@ function onWindowEvent(kind, hwnd) {
   health.timed('keep below bar', () => keepBelowBar(hwnd));
   const prev = lastForeground;
   lastForeground = hwnd;
-  switcher.used(hwnd);
+  switcher.used(win32.taskWindowOf(hwnd));
   // Focus moving to the overview: it captures everything itself.
   if (prev && prev !== hwnd && !ownHwnds().includes(hwnd)) setTimeout(() => snapshotWindow(prev, false), 0);
 }
@@ -1418,7 +1418,7 @@ const switcher = makeSwitcher({
   windows: () => { closePopover({ restore: false }); return win32.listWindows(ownHwnds()); },
   current: () => {
     const fg = win32.foregroundWindow();
-    return ownHwnds().includes(fg) ? previousFocus : fg;
+    return win32.taskWindowOf(ownHwnds().includes(fg) ? previousFocus : fg);
   },
   // On the monitor of the window in front.
   place: () => {
@@ -1583,17 +1583,21 @@ ipcMain.handle('overview:toggle', (e) => toggleOverview(barOf(e.sender)));
 ipcMain.handle('overview:show', (e, mode) => showOverview(mode, barOf(e.sender)));
 ipcMain.handle('overview:hide', () => hideOverview());
 
-ipcMain.handle('windows:activate', async (_e, hwnd) => {
+ipcMain.handle('windows:activate', (_e, hwnd) => leaveFor(hwnd));
+async function leaveFor(hwnd) {
   const there = desktops.state && desktops.state.others.find((w) => w.hwnd === hwnd);
   if (there) await duringOverview(() => desktops.go(there.desk, false)); // on another workspace
   return hideOverview({ restore: false, activate: hwnd });
-});
+}
 // Closing a window from its preview: the list comes back as soon as the window is gone (most
 // close within a few frames), or after a moment if it stays — an app asking "save changes?".
 ipcMain.handle('windows:close', async (_e, hwnd) => {
-  win32.closeWindow(hwnd);
+  if (!win32.dialogOf(hwnd)) win32.closeWindow(hwnd);
   const t0 = Date.now();
-  while (win32.isWindow(hwnd) && win32.isTaskWindow(hwnd) && Date.now() - t0 < 450) await new Promise((r) => setTimeout(r, 25));
+  while (win32.isWindow(hwnd) && win32.isTaskWindow(hwnd) && Date.now() - t0 < 450) {
+    if (win32.dialogOf(hwnd)) { await leaveFor(hwnd); break; }
+    await new Promise((r) => setTimeout(r, 25));
+  }
   forgetWindow(hwnd);
   return duringOverview(() => desktops.refresh(true));
 });

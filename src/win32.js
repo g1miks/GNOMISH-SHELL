@@ -201,12 +201,22 @@ function appPath(hwnd) {
   return own || hostedApps.get(Number(hwnd)) || exe;
 }
 
+// The dialog a window waits for ("Save changes?", a file dialog; also one of another process); 0: none. While it is
+// open the window itself is disabled: it takes no click and no key.
+const GW_ENABLEDPOPUP = 6;
+const isDisabled = (hwnd) => !!(Number(GetWindowLongPtrW(hwnd, GWL_STYLE)) & WS_DISABLED);
+const dialogOf = (hwnd) => (isDisabled(hwnd) && Number(GetWindow(hwnd, GW_ENABLEDPOPUP))) || 0;
+// The window a program is listed by, for one of its dialogs.
+function taskWindowOf(hwnd) {
+  for (let h = hwnd; h; h = GetWindow(h, GW_OWNER)) if (isTaskWindow(h)) return Number(h);
+  return hwnd;
+}
+
 // The same filter Alt+Tab uses, roughly: visible, unowned, titled, not a tool window, not cloaked.
 function isTaskWindow(hwnd, alsoAway = false) {
   if (!IsWindowVisible(hwnd)) return false;
   const ex = Number(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-  const style = Number(GetWindowLongPtrW(hwnd, GWL_STYLE));
-  if (style & WS_DISABLED) return false;
+  if (isDisabled(hwnd) && !IsIconic(hwnd) && !dialogOf(hwnd)) return false;
   if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return false;
   if ((ex & WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW)) return false;
   if (GetWindow(hwnd, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false;
@@ -241,6 +251,8 @@ function listWindows(excludeHwnds = [], everywhere = false) {
 // The last resort is borrowing the foreground thread's input state, which does wait for both programs.
 function forceForeground(hwnd) {
   if (!IsWindow(hwnd)) return false;
+  const dialog = dialogOf(hwnd);
+  if (dialog) hwnd = dialog; else if (isDisabled(hwnd)) dialogComes(hwnd);
   // Windows refuses this for a window of a program run as administrator, which then had the focus and stayed
   // minimized; the command from its own title bar it does pass on.
   if (IsIconic(hwnd) && !ShowWindowAsync(hwnd, SW_RESTORE)) PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
@@ -257,6 +269,13 @@ function forceForeground(hwnd) {
   const ok = SetForegroundWindow(hwnd);
   if (attach) AttachThreadInput(fgThread, me, false);
   return ok;
+}
+// The dialog of a minimized window is there again once the window is.
+function dialogComes(hwnd, tries = 30) {
+  setTimeout(() => {
+    if (GetForegroundWindow() !== hwnd && !IsIconic(hwnd)) return; // the user went elsewhere
+    if (dialogOf(hwnd)) forceForeground(hwnd); else if (tries && isDisabled(hwnd)) dialogComes(hwnd, tries - 1);
+  }, 40);
 }
 // The switch takes a moment (a frame or so); callers look at what is in front right after. A window that does not
 // answer comes when it can.
@@ -1349,6 +1368,8 @@ module.exports = {
   darkMode,
   setDarkMode,
   isTaskWindow,
+  dialogOf,
+  taskWindowOf,
   captureWindow,
   captureScreenOf,
   extractIconBitmap,
