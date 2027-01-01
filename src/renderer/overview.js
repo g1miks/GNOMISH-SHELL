@@ -1577,11 +1577,27 @@ const wpCanvas = $('#wallpaper-canvas');
 // it leaves the GPU path, and most frames of every animation then missed their slot.)
 const wpCtx = wpCanvas.getContext('2d');
 // The canvas is the screen in device pixels (at most 2560 wide): the biggest the card is ever drawn.
+// Each monitor has its own picture, and gets it back when the overview returns to it. Until then, or if it never had
+// one, it shows the last one there was: a new one takes a second, and over a game none is taken at all.
+let canvasOf = ''; // '': not in use (a still picture)
+const otherPictures = new Map(); // monitor and size -> canvas
 function sizeWallpaperCanvas() {
   const w = Math.min(2560, Math.round(innerWidth * DPR));
   const h = Math.round(w * innerHeight / innerWidth);
-  if (wpCanvas.width === w && wpCanvas.height === h) return false;
-  wpCanvas.width = w; // (this clears it: the caller draws again)
+  const here = `${monitorAt.x},${monitorAt.y} ${w}x${h}`;
+  if (canvasOf === here) return false;
+  let last = null;
+  if (wpCanvas.classList.contains('ready')) {
+    last = document.createElement('canvas');
+    last.width = wpCanvas.width; last.height = wpCanvas.height;
+    last.getContext('2d').drawImage(wpCanvas, 0, 0);
+    if (otherPictures.size > 3) otherPictures.clear();
+    otherPictures.set(canvasOf, last);
+  }
+  const own = otherPictures.get(here), from = own || last;
+  otherPictures.delete(here);
+  canvasOf = here;
+  wpCanvas.width = w; // (this clears it: the caller draws again, if there is a video to draw)
   wpCanvas.height = h;
   canvasHasPicture = false;
   return true;
@@ -1814,6 +1830,7 @@ function refreshWallpaper() {
     if (w.kind === 'image' || color || !wallpaperUrl) { wpCanvas.classList.remove('ready'); setStill({ url: still, size, color }); }
     else nextStill = { url: still, size };
     canvasHasPicture = false;
+    otherPictures.clear();
     stopLive();
     wpLive = w.kind === 'live';
     wpParked = null;
@@ -1965,6 +1982,7 @@ api.on('overview:open', async ({ windows, desks, mode, light, thumbs, front, tok
     while ((Math.abs(innerWidth - place.width) > 1 || Math.abs(innerHeight - place.height) > 1) && performance.now() < until) await new Promise((r) => setTimeout(r, 8));
     if (!state.open) return;
   }
+  if (canvasOf && sizeWallpaperCanvas()) drawWallpaperFrame();
   wake();
   unsettle();
   dockReset();
@@ -2208,7 +2226,8 @@ addEventListener('resize', () => {
   renderDesks();
   renderGrid();
   renderDash();
-  if (sizeWallpaperCanvas()) drawWallpaperFrame();
+  // (Closed, it is on its way to another monitor: see 'overview:open'.)
+  if (state.open && canvasOf && sizeWallpaperCanvas()) drawWallpaperFrame();
 });
 
 applyGeometry();
