@@ -1,6 +1,6 @@
 // Which wallpaper is on the desktop right now: Wallpaper Engine's choice when it is running,
-// otherwise the Windows wallpaper. Result: { kind: 'video' | 'image' | 'live', url, poster } with
-// file:// URLs ('live': a scene / web wallpaper, captured from the desktop by the overview).
+// otherwise the Windows wallpaper. Result: { kind: 'video' | 'image' | 'live' | 'color', url, poster } with
+// file:// URLs ('live': a scene / web wallpaper, captured from the desktop by the overview; 'color': no picture).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -107,7 +107,10 @@ async function current() {
     if (w) return w;
   }
   const p = win32.wallpaperPath();
-  return p && exists(p) ? { kind: 'image', url: url(p), poster: null } : null;
+  if (!p) return { kind: 'color', url: win32.desktopColor(), poster: null };
+  // The picture itself was moved or deleted: Windows goes on with a copy of its own.
+  const file = [p, path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper')].find(exists);
+  return file ? { kind: 'image', url: url(file), poster: null } : null;
 }
 
 // changed() when Wallpaper Engine has started or ended. At sign-in it comes up several seconds after the

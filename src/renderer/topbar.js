@@ -207,9 +207,9 @@ api.getLayout().then(renderLayout).catch(() => {});
 
 if (navigator.getBattery) {
   navigator.getBattery().then((b) => {
-    const render = () => {
-      // Desktops report a permanently full, charging "battery"; don't show it there.
-      const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity;
+    const render = async () => {
+      // Desktops report a permanently full, charging "battery"; don't show it there. (A laptop that is full says the same.)
+      const desktop = b.charging && b.level === 1 && b.chargingTime === 0 && b.dischargingTime === Infinity && !(await api.hasBattery());
       $('#bat').hidden = desktop;
       $('#bat').innerHTML = ICONS.battery(b.level, b.charging);
       const pct = Math.round(b.level * 100);

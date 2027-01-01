@@ -213,6 +213,7 @@ function taskWindowOf(hwnd) {
 }
 
 // The same filter Alt+Tab uses, roughly: visible, unowned, titled, not a tool window, not cloaked.
+// (Disabled for good: some overlay. A minimized one's dialog is hidden along with it.)
 function isTaskWindow(hwnd, alsoAway = false) {
   if (!IsWindowVisible(hwnd)) return false;
   const ex = Number(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
@@ -249,6 +250,7 @@ function listWindows(excludeHwnds = [], everywhere = false) {
 // that means nothing is enough. Nothing here waits for the other program: a game that is loading, or coming back
 // from being minimized, does not answer for seconds, and the whole shell stood still with it.
 // The last resort is borrowing the foreground thread's input state, which does wait for both programs.
+// A window with an open dialog takes no keys: the dialog comes forward, and the window with it.
 function forceForeground(hwnd) {
   if (!IsWindow(hwnd)) return false;
   const dialog = dialogOf(hwnd);
@@ -304,6 +306,27 @@ function windowPid(hwnd) {
 const isShown = (hwnd) => !!IsWindowVisible(hwnd) && (!isCloaked(hwnd) || isAway(hwnd));
 function closeWindow(hwnd) {
   return PostMessageW(hwnd, WM_CLOSE, 0, 0) || PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); // as in forceForeground
+}
+
+// Sleep, never hibernation (rundll32, the usual way, passes its own arguments along: with hibernation on, they ask for
+// that). Answers once the computer is awake again; false: Windows refused.
+const sleep = () => new Promise((r) => {
+  const suspend = koffi.load('powrprof.dll').func('uint8 __stdcall SetSuspendState(uint8 hibernate, uint8 force, uint8 noWakeEvents)');
+  suspend.async(0, 0, 0, (e, ok) => r(!e && !!ok));
+});
+
+// A computer without a battery tells pages of a full one on the mains, as a charged laptop does.
+const GetSystemPowerStatus = kernel32.func('bool __stdcall GetSystemPowerStatus(_Out_ void *status)');
+function hasBattery() {
+  const s = Buffer.alloc(12), flag = GetSystemPowerStatus(s) ? s[1] : 255;
+  return !(flag & 128); // (255, not known, has that bit as well)
+}
+
+// The plain colour of the desktop, seen where there is no picture: #rrggbb
+const GetSysColor = user32.func('uint32 __stdcall GetSysColor(int index)');
+function desktopColor() {
+  const c = GetSysColor(1); // COLOR_DESKTOP, as 0x00BBGGRR
+  return '#' + [c & 255, (c >> 8) & 255, (c >> 16) & 255].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
 function wallpaperPath() {
@@ -1326,6 +1349,9 @@ module.exports = {
   windowPid,
   appPath,
   wallpaperPath,
+  desktopColor,
+  sleep,
+  hasBattery,
   registerAppBar,
   removeAppBar,
   removeAppBars,

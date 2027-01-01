@@ -450,6 +450,7 @@ function arrived(d) {
 // The wallpaper as the card has it, on another canvas.
 function paintPaper(el, width) {
   el.style.backgroundImage = $('#wallpaper').style.backgroundImage;
+  el.style.backgroundColor = $('#wallpaper').style.backgroundColor;
   if (!wpCanvas.classList.contains('ready')) { if (el.width > 1) el.width = 1; return; }
   const w = Math.min(wpCanvas.width, Math.round(width)), h = Math.round(w * wpCanvas.height / wpCanvas.width);
   if (el.width !== w || el.height !== h) { el.width = w; el.height = h; }
@@ -1742,11 +1743,12 @@ function drawWallpaperFrame() {
 // The still picture (shown until the video has a frame, or the Windows wallpaper), the same way.
 // #wallpaper is laid out at the card's resting size, a fraction of the window.
 let wpStill = null; // natural size of the still picture
-let nextStill = null; // { url, size }: that of a new wallpaper which has no frame yet
-function setStill({ url, size }) {
+let nextStill = null; // { url, size, color }: that of a new wallpaper which has no frame yet
+function setStill({ url, size, color }) {
   nextStill = null;
   wpStill = size;
   $('#wallpaper').style.backgroundImage = url ? `url("${url.replace(/"/g, '%22')}")` : '';
+  $('#wallpaper').style.backgroundColor = color || '';
   layoutStill();
 }
 // The canvas has a frame of the present wallpaper: it fades in over what was shown until now.
@@ -1796,7 +1798,8 @@ function refreshWallpaper() {
     if (!w) return;
     const key = w.kind + '|' + w.url;
     if (key === wallpaperKey) return;
-    const still = w.kind === 'video' ? w.poster : w.kind === 'live' ? null : w.url;
+    const color = w.kind === 'color' ? w.url : '';
+    const still = w.kind === 'video' ? w.poster : w.kind === 'live' || color ? null : w.url;
     let size = null;
     if (still) {
       const img = new Image();
@@ -1808,7 +1811,7 @@ function refreshWallpaper() {
     if (wallpaperUrl && state.open) await new Promise((r) => setTimeout(r, 420));
     // What is shown stays until the new video or scene has its first frame, and then turns into it: no small
     // preview picture, and no grey card, in between.
-    if (w.kind === 'image' || !wallpaperUrl) { wpCanvas.classList.remove('ready'); setStill({ url: still, size }); }
+    if (w.kind === 'image' || color || !wallpaperUrl) { wpCanvas.classList.remove('ready'); setStill({ url: still, size, color }); }
     else nextStill = { url: still, size };
     canvasHasPicture = false;
     stopLive();

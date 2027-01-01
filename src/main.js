@@ -1593,7 +1593,8 @@ async function leaveFor(hwnd) {
   return hideOverview({ restore: false, activate: hwnd });
 }
 // Closing a window from its preview: the list comes back as soon as the window is gone (most
-// close within a few frames), or after a moment if it stays — an app asking "save changes?".
+// close within a few frames), or after a moment if it stays. One that asks something first ("Save changes?")
+// is shown with its question: under the overview nobody would see it.
 ipcMain.handle('windows:close', async (_e, hwnd) => {
   if (!win32.dialogOf(hwnd)) win32.closeWindow(hwnd);
   const t0 = Date.now();
@@ -1743,6 +1744,7 @@ function warnLowCharge(what, d) {
   }, baseWindowOptions);
 }
 ipcMain.handle('battery:get', () => battery.get());
+ipcMain.handle('battery:own', () => win32.hasBattery()); // the computer's own
 
 // System volume for the quick-settings slider. get -> { level 0..1, muted } or null (no audio device).
 ipcMain.handle('volume:set', (_e, level) => { volume.setVolume(level); audio.lookSoon(); });
@@ -2031,7 +2033,14 @@ ipcMain.handle('system:action', async (_e, action) => {
     case 'wifi-settings': closePopover({ restore: false }); return shell.openExternal('ms-settings:network-wifi');
     case 'location-settings': closePopover({ restore: false }); return shell.openExternal('ms-settings:privacy-location');
     case 'lock': closePopover({ restore: false }); return win32.lockWorkStation();
-    case 'sleep': closePopover({ restore: false }); return run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+    case 'sleep': {
+      closePopover({ restore: false });
+      const t0 = Date.now();
+      if (await win32.sleep() || Date.now() - t0 > 3000) return true; // (so long: it did sleep, whatever Windows says)
+      slog('sleep refused: the usual way then');
+      run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+      return true;
+    }
     case 'restart': return run('shutdown.exe', ['/r', '/t', '0']);
     case 'shutdown': return run('shutdown.exe', ['/s', '/t', '0']);
     case 'logout': return run('shutdown.exe', ['/l']);

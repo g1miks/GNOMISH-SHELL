@@ -4,6 +4,20 @@ const assert = require('node:assert');
 const path = require('path');
 const { makeTap, stamp, whyStartOpened, isLate, makeKeeper } = require('../src/supertap');
 
+// The sign on the bar: behind a VPN or a virtual switch it is the real adapter that counts.
+test('network: a tunnel over a cable is a cable', () => {
+  const { kindOf } = require('../src/network');
+  const ETHERNET = 6, WIFI = 71, TUNNEL = 53, MOBILE = 243;
+  const kind = (type, hardware, ...links) => kindOf(type, hardware, () => links);
+  assert.equal(kind(ETHERNET, true), 'ethernet');
+  assert.equal(kind(WIFI, true), 'wifi');
+  assert.equal(kind(MOBILE, true, 'wifi'), 'other');
+  assert.equal(kind(TUNNEL, false, 'ethernet'), 'ethernet');
+  assert.equal(kind(ETHERNET, false, 'wifi'), 'wifi', 'OpenVPN calls its adapter Ethernet');
+  assert.equal(kind(TUNNEL, false, 'wifi', 'ethernet'), 'ethernet');
+  assert.equal(kind(TUNNEL, false), 'other');
+});
+
 const WIN = 0x5b, L = 0x4c, E = 0x45, MASK = 0xe8;
 // Feeds [vk, 'down' | 'up', ms since the last one] to the detector -> how many taps it saw.
 function taps(events) {

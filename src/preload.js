@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('shellApi', {
   wifiForget: invoke('wifi:forget'),
   wifiRadio: invoke('wifi:radio'),
   getBatteries: invoke('battery:get'),
+  hasBattery: invoke('battery:own'),
   getVolume: invoke('volume:get'),
   setVolume: invoke('volume:set'),
   setMuted: invoke('volume:mute'),
