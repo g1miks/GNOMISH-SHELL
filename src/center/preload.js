@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('center', {
   updateApply: invoke('center:update-apply'),
   updateNotes: invoke('center:update-notes'),
   on: (channel, fn) => {
-    if (!['prefs:changed', 'center:progress', 'center:shell', 'center:maximized', 'center:update-progress'].includes(channel)) throw new Error('unknown channel ' + channel);
+    if (!['prefs:changed', 'center:progress', 'center:shell', 'center:maximized', 'center:uninstall', 'center:update-progress'].includes(channel)) throw new Error('unknown channel ' + channel);
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
 });

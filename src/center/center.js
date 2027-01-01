@@ -950,6 +950,12 @@ addEventListener('resize', () => {
   refresh();
 });
 api.on('prefs:changed', applyPrefs);
+// Not in the middle of something; before the page is ready, its start asks (info.uninstallRequested).
+api.on('center:uninstall', () => {
+  if (!info || !info.installed || dialogBusy || $('#settings').hidden || $('#app').classList.contains('booting')) return;
+  showPage('system');
+  confirmUninstall();
+});
 
 // ---------------------------------------------------------------- start
 (async () => {

@@ -51,8 +51,11 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
-app.on('second-instance', () => {
+// "Uninstall" chosen in Windows' list of programs, also while this window is open already.
+let uninstallRequested = process.argv.includes('--uninstall');
+app.on('second-instance', (_e, argv) => {
   if (!alive()) return;
+  if (argv.includes('--uninstall')) { uninstallRequested = true; win.webContents.send('center:uninstall'); }
   if (win.isMinimized()) win.restore();
   win.focus();
 });
@@ -68,7 +71,7 @@ ipcMain.handle('center:info', async () => {
   const [running, autostart] = await Promise.all([installer.shellRunning(), installer.autostartEnabled()]);
   return {
     setupMode,
-    uninstallRequested: process.argv.includes('--uninstall'),
+    uninstallRequested,
     sandbox: !!installer.SANDBOX,
     version: installer.sourceVersion(),
     installed: installer.installed(),
