@@ -301,6 +301,8 @@ function showAtOnce(hwnd) {
   SetWindowPos(hwnd, -1 /* on top of everything */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   letClicksIn(hwnd);
 }
+// On top of the other windows that are always on top, where it stays without being asked.
+function raise(hwnd) { SetWindowPos(hwnd, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 function hideAtOnce(hwnd) { SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW); }
 
 // The process a window belongs to; 0 for a Store app, whose window is its host's (see appPath).
@@ -1413,6 +1415,7 @@ module.exports = {
   mouseHeld,
   isMinimized,
   showAtOnce,
+  raise,
   hideAtOnce,
   restoredRect,
   stopSuperHook,

@@ -435,6 +435,7 @@ class Bar {
     } else if (!away) {
       this.win.setOpacity(0);
       health.timed('bar move', () => this.win.setBounds(this.winBounds()));
+      win32.raise(this.hwnd); // a game can be always on top as well, and stay there under the overview (CS2 while it starts)
       this.startFade(0, 1, BAR_FADE_IN_MS);
     } else {
       health.timed('bar move', () => this.win.setBounds(this.winBounds()));
