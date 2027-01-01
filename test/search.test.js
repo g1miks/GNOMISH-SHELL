@@ -39,6 +39,7 @@ test('settings: nothing that this Windows does not have', () => {
     { name: 'New', nodes: SOUND, flags: 'IncludeWithFeature="60813048"' },
     { name: 'Old', nodes: SOUND, flags: 'ExcludeWithFeature="60813048"' },
     { name: 'Worded', nodes: SOUND, flags: 'IncludeWithFeature="SettingsKeywordsCleanup"' },
+    { name: 'Gone', nodes: [['Page', 'SettingsPagePCSystemBluetooth']] },
     { name: 'Server', nodes: SOUND, condition: 'shcond://v1#IsServer;0' },
   );
   assert.deepEqual(parse(xml, () => false).map((x) => x.name), ['Old', 'Worded']);

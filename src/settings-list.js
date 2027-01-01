@@ -8,6 +8,10 @@ const inside = (xml, re) => plain((xml.match(re) || [])[1] || '').trim();
 const WORDING = /KeywordsCleanup|RemoveActionWords|SettingsL3Search/;
 const shown = (flags) => !/IncludeWithFeature/.test(flags) || WORDING.test(flags);
 
+// Pages that are only left in the list: Windows 11 no longer has them, or has them on a few computers (a modem, a cloud
+// PC). Asked for one, Settings stays where it was.
+const GONE = new Set(['AppUpdates', 'C2D', 'CloudPC', 'Flights', 'NetworkMobileBroadband', 'PCSystemBluetooth', 'PCSystemDevices', 'TimeRegionKeyboard'].map((p) => 'SettingsPage' + p));
+
 // What an entry opens: { kind, to, at } or null.
 //   page:     a page of Settings and the setting on it
 //   panel:    an item of the Control Panel and a page of it
@@ -19,7 +23,7 @@ function target(xml) {
   if (!link) {
     const nodes = [...(xml.match(/<Path>[\s\S]*?<\/Path>/) || [''])[0].matchAll(/<Node Type="(\w+)">([^<]*)/g)];
     const page = nodes.map((n) => n[1]).lastIndexOf('Page');
-    if (page < 0) return null;
+    if (page < 0 || GONE.has(nodes[page][2])) return null;
     const last = nodes[nodes.length - 1];
     return { kind: 'page', to: nodes[page][2], at: last[1] === 'Page' ? '' : last[2] };
   }

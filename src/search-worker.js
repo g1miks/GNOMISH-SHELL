@@ -17,6 +17,7 @@ const SysFreeString = oleaut32.func('void __stdcall SysFreeString(void *s)');
 const SysStringLen = oleaut32.func('uint32 __stdcall SysStringLen(void *s)');
 const SHLoadIndirectString = koffi.load('shlwapi.dll').func('int32 __stdcall SHLoadIndirectString(str16 source, void *out, uint32 size, intptr reserved)');
 const GetUserDefaultUILanguage = koffi.load('kernel32.dll').func('uint16 __stdcall GetUserDefaultUILanguage()');
+const GetPackagesByPackageFamily = koffi.load('kernel32.dll').func('int32 __stdcall GetPackagesByPackageFamily(str16 family, _Inout_ uint32 *count, void *names, _Inout_ uint32 *length, void *buffer)');
 const RegGetValueW = advapi32.func('int32 __stdcall RegGetValueW(uintptr key, str16 sub, str16 name, uint32 flags, void *type, void *data, _Inout_ uint32 *size)');
 CoInitializeEx(null, 2); // the thread is ADO's alone
 
@@ -121,8 +122,18 @@ function holds(condition) {
 const there = (x) => x.kind !== 'run' || fs.existsSync(x.to.replace(/%windir%/i, process.env.WINDIR || 'C:\\Windows'));
 
 const text = Buffer.alloc(32768);
+const packages = new Map();
+function fullName(family) { // Windows looks texts up by the name with the version in it; the list has the one without
+  if (!packages.has(family)) {
+    const names = Buffer.alloc(8 * 8), chars = Buffer.alloc(4096);
+    const ok = GetPackagesByPackageFamily(family, [8], names, [chars.length / 2], chars) === 0;
+    packages.set(family, (ok && chars.toString('utf16le').split('\0')[0]) || family);
+  }
+  return packages.get(family);
+}
 function lookUp(s) { // "@{package?ms-resource://...}" -> the text in the language of Windows
   if (s[0] !== '@') return s;
+  s = s.replace(/^@\{([^?}]+_[a-z0-9]{13})\?/i, (_m, family) => '@{' + fullName(family) + '?');
   if (SHLoadIndirectString(s, text, text.length / 2, 0) < 0) return '';
   let end = 0;
   while (end < text.length - 2 && text.readUInt16LE(end)) end += 2;
@@ -134,7 +145,7 @@ let stopped = false;
 // brings another list or Windows speaks another language. Questions are answered in between.
 async function readSettings() {
   const lists = fs.readdirSync(LISTS).filter((f) => /^AllSystemSettings.*\.xml$/i.test(f)).map((f) => ({ f: path.join(LISTS, f), st: fs.statSync(path.join(LISTS, f)) }));
-  const stamp = ['1', GetUserDefaultUILanguage(), ...lists.map((l) => l.f.slice(-12) + l.st.size + '@' + Math.round(l.st.mtimeMs))].join('|');
+  const stamp = ['3', GetUserDefaultUILanguage(), ...lists.map((l) => l.f.slice(-12) + l.st.size + '@' + Math.round(l.st.mtimeMs))].join('|');
   try {
     const kept = JSON.parse(fs.readFileSync(workerData.keep, 'utf8'));
     if (kept.stamp === stamp) { findSetting = finder(kept.list); return; }
