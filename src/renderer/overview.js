@@ -107,10 +107,14 @@ function geometry() {
   let wh = stageH, ww = wh * aspect;
   if (ww > W * 0.9) { ww = W * 0.9; wh = ww / aspect; }
   const big = { x: (W - ww) / 2, y: 0, w: ww, h: wh };
-  const smallH = Math.max(70, Math.round(stageH * 0.15));
+  // Over the app list: where the strip was. Large, but never at the cost of a row of apps.
+  const y = underSearch - stageTop, cell = gridSize();
+  const least = Math.max(70, Math.round(stageH * 0.15));
+  const rows = Math.max(2, Math.min(cell.rows, Math.floor((stageH - least - 26 - 40) / cell.h)));
+  const smallH = Math.max(least, Math.min(Math.round(stageH * 0.225), stageH - y - 26 - 34 - 24 - rows * cell.h)); // the gap, the dots, some air
   const s = smallH / wh;
-  const small = { x: (W - ww * s) / 2, y: underSearch - stageTop, w: ww * s, h: smallH, s }; // where the strip was
-  return { W, H, stageTop, stageH, strip, big, small };
+  const small = { x: (W - ww * s) / 2, y, w: ww * s, h: smallH, s };
+  return { W, H, stageTop, stageH, strip, big, small, rows };
 }
 
 function applyGeometry() {
@@ -1008,9 +1012,8 @@ function renderGrid() {
   if (!geom) return;
   const size = gridSize(), cellW = size.w, cellH = size.h, px = gridIcon();
   const areaW = geom.W * 0.86;
-  const areaH = geom.stageH - geom.small.h - 26 - 40;
   const cols = Math.max(3, Math.min(size.cols, Math.floor(areaW / cellW)));
-  const rows = Math.max(2, Math.min(size.rows, Math.floor(areaH / cellH)));
+  const rows = geom.rows;
   const per = cols * rows;
   state.cols = cols;
   state.per = per;
