@@ -11,6 +11,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { execFile } = require('child_process');
 const win32 = require('./win32');
+const owner = require('./renderer/owner');
 const { tr, lang, text, LANGS } = require('./i18n');
 
 const START_MENU_DIRS = [
@@ -478,7 +479,7 @@ async function staleIcons() {
 // The icon of a running program: that of its shortcut, where it has one. (Some programs carry only a stock picture in
 // their file, and their real icon beside it.)
 async function programIcon(exe, px) {
-  const known = exe && rawCatalog.find((a) => a.iconSource && a.exe && a.exe.toLowerCase() === exe.toLowerCase());
+  const known = exe && owner.find(rawCatalog.filter((a) => a.iconSource), exe);
   return (known && await iconAt(known.iconSource, px)) || iconAt(exe, px);
 }
 
