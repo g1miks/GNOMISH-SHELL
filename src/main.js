@@ -736,6 +736,7 @@ function createOverview() {
   overview.webContents.on('console-message', (e) => dlog('[overview]', e.message));
   overview.on('blur', () => {
     dlog('overview blur; fg-other');
+    if (overviewOpen && popoverKind === null && backFromGame(overview, () => overviewOpen && popoverKind === null, () => hideOverview({ restore: false }))) return;
     // Clicking another window (e.g. a notification) closes the overview, like in GNOME.
     const left = () => overviewOpen && alive(overview) && !overview.isFocused() && !(popover && popover.isFocused());
     if (left()) setTimeout(async () => {
@@ -839,6 +840,25 @@ function keepOverviewInFront() {
   if (!alive(overview) || overview.isFocused()) return;
   win32.forceForeground(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
   overview.focus();
+}
+// A game in real fullscreen minimizes itself as soon as another window has the focus, and Windows then brings forward
+// whatever lies under it. When that came after the overview (or a menu) had taken the focus, it closed, as if the user
+// had gone to that window, and the game was gone. So the focus is taken back: once, and not from under a click.
+const GAME_LEAVES_MS = 1000;
+let leftGame = null; // { hwnd, until }
+function leavingGame(hwnd) { if (hwnd && win32.coversMonitor(hwnd)) leftGame = { hwnd, until: Date.now() + GAME_LEAVES_MS }; }
+// win has lost the focus. -> whether it was that; then it gets it back in a moment (Windows is still busy with the other
+// window), if it is open still. otherwise: it could not be had.
+function backFromGame(win, open, otherwise) {
+  if (!leftGame || Date.now() > leftGame.until || !win32.isMinimized(leftGame.hwnd) || win32.mouseHeld()) return false;
+  leftGame = null;
+  health.count('backFromGame');
+  setTimeout(() => {
+    if (quitting || !alive(win) || !open() || win.isFocused()) return;
+    if (!win32.forceForeground(win32.hwndFromBuffer(win.getNativeWindowHandle()))) { otherwise(); return; }
+    win.focus();
+  }, 10);
+  return true;
 }
 async function duringOverview(change) {
   deskBusy++;
@@ -1232,6 +1252,7 @@ async function showOverview(mode = 'windows', bar = mainBar) {
   const ok = await ready.promise;
   const T2 = Date.now();
   if (gen !== overviewGen) return;
+  leavingGame(fg);
   overview.show();
   overview.webContents.send('overview:shown'); // the flight starts now; the rest can be done meanwhile
   setTimeout(() => {
@@ -1488,7 +1509,9 @@ function createPopover() {
     // Right after it is shown for the first time a focus-blur-focus can come within 2 ms, the menu being
     // the active window all along: it closed by itself then. A real blur comes with another window active.
     if (win32.foregroundWindow() === win32.hwndFromBuffer(popover.getNativeWindowHandle())) return;
-    if (!popoverOpening) closePopover({ restore: false });
+    if (popoverOpening) return;
+    const close = () => closePopover({ restore: false });
+    if (popoverKind === null || !backFromGame(popover, () => popoverKind !== null, close)) close();
   });
   popover.on('focus', () => dlog('popover focus', 'opening=' + popoverOpening));
 }
@@ -1531,6 +1554,7 @@ async function openPopover(kind, anchorX, width, height, bar = mainBar) {
   audio.follow(kind === 'quick');
   await ready.promise;
   if (gen !== popoverGen || popoverKind !== kind || quitting || !alive(popover)) return;
+  leavingGame(win32.foregroundWindow());
   popover.show();
   win32.forceForeground(win32.hwndFromBuffer(popover.getNativeWindowHandle()));
   popover.focus();

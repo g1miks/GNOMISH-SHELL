@@ -762,6 +762,8 @@ const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)')
 // The pointer in physical pixels; null where Windows does not say (the lock screen, a UAC prompt).
 function cursorPos() { const p = {}; return GetCursorPos(p) ? p : null; }
 function altHeld() { return GetAsyncKeyState(0x12) < 0; }
+function mouseHeld() { return [1, 2, 4].some((button) => GetAsyncKeyState(button) < 0); }
+const isMinimized = (hwnd) => IsIconic(hwnd);
 const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr hwnd, _Out_ RECT *rc)');
 const GetAncestor = user32.func('intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)');
 const GA_ROOTOWNER = 3;
@@ -1378,6 +1380,8 @@ module.exports = {
   cursorOnTaskbar,
   altTabClosed,
   altHeld,
+  mouseHeld,
+  isMinimized,
   stopSuperHook,
   explorerTray,
   showTaskbarWindow,
