@@ -166,6 +166,7 @@ function setWorkspaceTransform(kind) {
 function setMode(mode) {
   if (sliding && mode !== 'windows') sliding.land();
   if (mode !== 'windows' && drag) endDrag();
+  if (mode !== 'windows') restMoving();
   if (mode !== state.mode) closeMenu();
   if (mode === 'search' && state.mode !== 'search') state.modeBeforeSearch = state.mode;
   if (state.open && mode !== state.mode && typeof sampleFrames === 'function') sampleFrames(`mode ${state.mode}->${mode}`, 900);
@@ -650,7 +651,7 @@ let liveTurn = 0; // a start that is overtaken (closed, opened again) gives up
 let liveComing = false;
 let liveEnd = null;
 async function startMoving() {
-  if (live || liveComing || state.light || !state.open || state.mode !== 'windows' || !window.PREFS || window.PREFS.livePreviews === false) return;
+  if ((live && !live.ended) || liveComing || state.light || !state.open || state.mode !== 'windows' || !window.PREFS || window.PREFS.livePreviews === false) return;
   const turn = ++liveTurn;
   const current = () => turn === liveTurn && state.open;
   liveComing = true;
@@ -663,7 +664,9 @@ async function startMoving() {
       const el = winEl(hwnd);
       return el && el._layout && { frame: el.querySelector('.frame'), w: el._layout.w, h: el._layout.h };
     }, current);
-    if (current()) live = got; else if (got) got.stop();
+    if (!current()) { if (got) got.stop(); return; }
+    if (live) live.stop(); // the last pictures from before the app grid
+    live = got;
   } catch (e) {
     api.liveFailed('overview, ' + e.message);
   } finally {
@@ -675,6 +678,13 @@ function stopMoving() {
   liveComing = false;
   if (live) live.stop();
   live = null;
+}
+// The app grid and the search: nothing is captured for them, and the small previews keep their last picture.
+function restMoving() {
+  clearTimeout(liveStart);
+  liveTurn++;
+  liveComing = false;
+  if (live) live.end();
 }
 // Closing: the last picture stays for the flight back, then the capture ends.
 function freezeMoving() {

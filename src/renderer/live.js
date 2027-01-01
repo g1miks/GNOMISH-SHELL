@@ -1,31 +1,38 @@
 // Moving previews on a page (the overview, Alt+Tab): all windows are parts of one captured picture
-// (live-previews.js in the main process), so a <video> of the same stream lies in every frame, moved so that
-// its window's part shows. The still picture stays under it, for windows that cannot be shown live.
+// (live-previews.js in the main process). One <video>, on no page, plays it, and each frame is drawn in parts onto a
+// canvas in every preview. (A <video> in each preview was simpler, but two of them on a page let Chromium draw the
+// whole page only at every second picture of the screen: 100 a second instead of 200.) The still picture stays under
+// it, for windows that cannot be shown live.
 (function () {
   const FPS = 30;
   // Protected windows (films, password managers) are drawn black by Windows.
   const probe = document.createElement('canvas');
   probe.width = probe.height = 12;
   const ctx = probe.getContext('2d', { willReadFrequently: true });
-  function isBlack(v, at, all) {
-    const k = v.videoWidth / all.width;
-    if (!k) return true;
-    ctx.drawImage(v, at.x * k, at.y * k, at.w * k, at.h * k, 0, 0, 12, 12);
+  function isBlack(canvas) {
+    ctx.drawImage(canvas, 0, 0, 12, 12);
     return !ctx.getImageData(0, 0, 12, 12).data.some((c, i) => i % 4 !== 3 && c > 6);
   }
 
   // all: what live-previews.js gave; slot(hwnd) -> { frame, w, h } or null; current(): still wanted?
-  // -> { freeze, resume, stop } or null
+  // -> { freeze, resume, end (the last picture stays), stop } or null
   window.showLive = async function showLive(all, slot, current) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: {
       chromeMediaSource: 'desktop', chromeMediaSourceId: all.source, maxFrameRate: FPS, maxWidth: all.width, maxHeight: all.height } } });
-    const shown = [];
+    const video = document.createElement('video');
+    let shown = [];
     const live = {
-      freeze() { for (const { v } of shown) v.pause(); },
-      resume() { for (const { v } of shown) v.play().catch(() => {}); },
-      stop() {
+      ended: false,
+      freeze() { video.pause(); },
+      resume() { if (!live.ended) video.play().catch(() => {}); },
+      end() {
+        live.ended = true;
         stream.getTracks().forEach((t) => t.stop());
-        for (const { v } of shown) { v.srcObject = null; v.remove(); }
+        video.srcObject = null;
+      },
+      stop() {
+        live.end();
+        for (const { canvas } of shown) canvas.remove();
       },
     };
     if (!current()) { live.stop(); return null; }
@@ -33,24 +40,33 @@
       const p = slot(hwnd);
       // A window of extreme shape has a preview of another: that one stays a still picture.
       if (!p || Math.abs((p.w / p.h) / (at.w / at.h) - 1) > 0.03) continue;
-      const v = document.createElement('video');
-      v.className = 'live';
-      v.muted = true;
-      v.style.width = all.width / at.w * 100 + '%';
-      v.style.height = all.height / at.h * 100 + '%';
-      v.style.left = -at.x / at.w * 100 + '%';
-      v.style.top = -at.y / at.h * 100 + '%';
-      v.srcObject = stream;
-      p.frame.appendChild(v);
-      shown.push({ v, at });
-      v.play().catch(() => {});
+      const canvas = document.createElement('canvas');
+      canvas.className = 'live';
+      canvas.width = at.w;
+      canvas.height = at.h;
+      p.frame.appendChild(canvas);
+      shown.push({ canvas, at, to: canvas.getContext('2d', { alpha: false }) });
     }
     if (!shown.length) { live.stop(); return null; }
+    const draw = () => {
+      if (live.ended) return;
+      const k = video.videoWidth / all.width;
+      for (const { at, to } of shown) to.drawImage(video, at.x * k, at.y * k, at.w * k, at.h * k, 0, 0, at.w, at.h);
+      video.requestVideoFrameCallback(draw);
+    };
+    video.muted = true;
+    video.srcObject = stream;
+    video.requestVideoFrameCallback(draw);
+    video.play().catch(() => {});
     // Windows needs a moment to draw them all; until then the still pictures are seen.
-    await new Promise((r) => { shown[0].v.requestVideoFrameCallback(r); setTimeout(r, 1000); });
+    await new Promise((r) => { video.requestVideoFrameCallback(r); setTimeout(r, 1000); });
     await new Promise((r) => setTimeout(r, 120));
     if (!current()) { live.stop(); return null; }
-    for (const { v, at } of shown) if (!isBlack(v, at, all)) v.classList.add('on'); else v.remove();
+    shown = shown.filter(({ canvas }) => {
+      const black = isBlack(canvas);
+      if (black) canvas.remove(); else canvas.classList.add('on');
+      return !black;
+    });
     return live;
   };
 })();
