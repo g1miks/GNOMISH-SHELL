@@ -77,6 +77,8 @@ function comeIn(el, from, duration, delay = 0) {
   if (reduceMotion.matches) return null;
   return el.animate({ opacity: [0, 1], transform: [from, 'none'] }, { duration, delay, easing: EASE_OUT, fill: 'backwards' });
 }
+// (Those that are left: done once, they are over.)
+document.addEventListener('animationend', (e) => e.target.classList.remove('appear'));
 function setIconImg(el, url) {
   el.textContent = '';
   const img = document.createElement('img');
@@ -277,12 +279,13 @@ function updateWin(el, w) {
         if (img.isConnected || frame.dataset.kind !== 'thumb') return;
         if (frame.dataset.src !== t.url) img.src = frame.dataset.src; // a newer one came meanwhile
         // Fades in only when it replaces a placeholder after the overview is already open; the
-        // placeholder stays under it until then (no see-through moment).
-        if (el.dataset.shown) img.classList.add('fresh');
+        // placeholder stays under it until then (no see-through moment). Not a CSS animation: that one ran again
+        // whenever the preview was moved to another card, so all of them blinked after each change of workspace.
+        const late = !!el.dataset.shown;
         const others = () => [...frame.children].filter((c) => c !== img && !c.classList.contains('live') && !c.classList.contains('front'));
         for (const c of others()) c.classList.add('under');
         frame.appendChild(img);
-        if (img.classList.contains('fresh')) setTimeout(() => { for (const c of others()) c.remove(); }, 260);
+        if (late) { comeIn(img, 'none', 220); setTimeout(() => { for (const c of others()) c.remove(); }, 260); }
         else for (const c of others()) c.remove();
       };
       // Decoded off the page's thread first: a big picture decoded while drawing stalls the flight.
