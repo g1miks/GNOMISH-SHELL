@@ -157,7 +157,7 @@ const GetTokenInformation = tokens.func('bool __stdcall GetTokenInformation(intp
 let ownLevel = 0;
 function integrity(pid) { // 0: cannot be told
   const p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-  if (!p) return 0;
+  if (!p) return Infinity; // (a game's protection keeps it from everybody)
   const t = [0], need = [0], buf = Buffer.alloc(64);
   try {
     if (!OpenProcessToken(p, TOKEN_QUERY, t)) return Infinity; // not even that is shown to us
@@ -510,7 +510,8 @@ function foregroundWindow() {
 }
 // To be called whenever a window comes to the front, and every now and then: Windows tells of a switch it refused as
 // well, and nothing of one it made while the shell was starting.
-// (In a game run as administrator the focus stays where it is.)
+// A game run as administrator is no exception (RustMe asks for it): a tap of Win takes the focus from it anyway, be it
+// for Start or for the overview.
 const WM_APP_GUARD = 0x8003;
 let guardedAt = '';
 const PLAYED_ADMIN = process.env.GNOMISH_DEBUG ? process.env.GNOMISH_ADMIN || '' : ''; // tests: a window class
@@ -519,7 +520,7 @@ function guardWinKey() {
   const at = hookThreadId + ' ' + hwnd;
   if (!hookThreadId || !hwnd || at === guardedAt) return;
   guardedAt = at;
-  const over = (PLAYED_ADMIN ? className(hwnd) === PLAYED_ADMIN : outranksUs(hwnd)) && !coversMonitor(hwnd);
+  const over = PLAYED_ADMIN ? className(hwnd) === PLAYED_ADMIN : outranksUs(hwnd);
   PostThreadMessageW(hookThreadId, WM_APP_GUARD, over ? 1 : 0, 0);
 }
 // -> Promise<'thread' | 'main' | null>: where the hook ended up.
