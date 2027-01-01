@@ -236,7 +236,7 @@ class Bar {
     bars.set(id, this);
     ownHwndCache = null;
 
-    const win = this.win = new BrowserWindow(baseWindowOptions({
+    const options = baseWindowOptions({
       ...this.winBounds(),
       focusable: false,
       // No resize frame: its invisible 8 px around the bar took the clicks meant for what is under it,
@@ -244,7 +244,14 @@ class Bar {
       thickFrame: false,
       backgroundColor: '#000000',
       ...(opened && { webContents: opened.webContents }),
-    }));
+    });
+    // The shell never hides a bar, yet one was found hidden and shown again (by what is not known). With throttling
+    // off Electron does not bring back the inner window that takes the mouse then: the bar was there, every click lost.
+    options.webPreferences.backgroundThrottling = true;
+    const win = this.win = new BrowserWindow(options);
+    const gone = (how) => { if (!quitting) slog(`bar ${id} ${how} from outside; lately:`, health.recentTrace(10000)); };
+    win.on('minimize', () => gone('minimized'));
+    win.hookWindowMessage(0x18 /* WM_SHOWWINDOW: Electron tells only of its own */, (shown) => { if (!shown.readUInt32LE(0)) gone('hidden'); });
     health.watchWindow('bar', win);
     this.hwnd = win32.hwndFromBuffer(win.getNativeWindowHandle());
     win.setAlwaysOnTop(true, 'screen-saver');
