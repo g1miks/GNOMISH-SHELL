@@ -77,7 +77,7 @@ function rig(t) {
   const made = [], log = [], did = [];
   const s = makeSystemSearch({
     keep: 'x', icon: async (f) => 'icon of ' + f, log: (...a) => log.push(a.join(' ')),
-    openPath: async (f) => { did.push(['path', f]); return ''; }, openAddress: async (u) => { did.push(['address', u]); return true; }, run: async (f, p) => { did.push(['run', f.replace(/^.*\\/, ''), p]); return true; },
+    openPath: async (f) => { did.push(['path', f]); return ''; }, showFile: (f) => { did.push(['show', f]); return true; }, openAddress: async (u) => { did.push(['address', u]); return true; }, run: async (f, p) => { did.push(['run', f.replace(/^.*\\/, ''), p]); return true; },
   }, () => {
     const w = new EventEmitter();
     w.got = [];
@@ -125,6 +125,14 @@ test('search: the page gets names and keys, and opens only what was found', asyn
   assert.equal(made[0].got.at(-1).page, 'page=Audio&target=Mono');
   assert.deepEqual(did, [['run', 'control.exe', '/name Microsoft.WindowsFirewall /page Page'], ['path', 'C:\\a.txt'], ['path', 'C:\\Music']]);
   assert.equal(s.what('f:C:\\Windows\\other.exe'), undefined);
+});
+
+test('search: a script is shown in its folder, never run', async (t) => {
+  const { s, did } = rig(t);
+  for (const f of ['C:\\a.js', 'C:\\b.BAT', 'C:\\c.ps1', 'C:\\d.reg']) await s.open({ file: f });
+  await s.open({ file: 'C:\\e.json' });
+  await s.open({ file: 'C:\\f.docx' });
+  assert.deepEqual(did.map((x) => x[0]), ['show', 'show', 'show', 'show', 'path', 'path']);
 });
 
 test('search: a thread that dies answers with nothing and is there again for the next question', async (t) => {

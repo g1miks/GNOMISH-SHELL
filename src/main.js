@@ -1976,6 +1976,7 @@ const systemSearch = makeSystemSearch({
   get keep() { return path.join(app.getPath('userData'), 'settings-names.json'); },
   icon: async (file) => { const img = await app.getFileIcon(file, { size: 'normal' }); return img.isEmpty() ? null : img.toDataURL(); },
   openPath: (file) => shell.openPath(file),
+  showFile: (file) => { shell.showItemInFolder(file); return true; },
   openAddress: (url) => shell.openExternal(url).then(() => true, () => false),
   run: (file, params) => win32.shellExecuteAsync(file, params),
   log: (...a) => slog(...a),

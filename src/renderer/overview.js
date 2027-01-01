@@ -1196,7 +1196,7 @@ function showFound(q, { settings, files, reading }) {
   const none = !foundHere.firstChild && !foundFiles.firstChild;
   $('#results').classList.toggle('empty', none);
   if (none) $('#no-results').textContent = tr(reading ? 'searching' : 'nothingFound');
-  state.selected = 0;
+  state.selected = reading && !foundHere.firstChild ? -1 : 0; // settings are still to come: Enter would open a file instead
   renderSelection();
 }
 api.on('search:ready', () => { askAgain = true; searchSystem(); }); // the names of the settings have been read

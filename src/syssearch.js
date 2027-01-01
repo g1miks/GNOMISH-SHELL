@@ -6,9 +6,11 @@ const { Worker } = require('worker_threads');
 
 const REST_MS = 5000;
 const ANSWER_MS = 15000;
+// To open one of these is to run it: Enter on a file found by its name must not. They are shown in their folder.
+const SCRIPT = /\.(jse?|vb[es]?|ws[cfh]?|hta|bat|cmd|ps1|psm1|reg|scr|com|pif|cpl|msc|jar|py|pyw)$/i;
 const system32 = (file) => path.join(process.env.WINDIR || 'C:\\Windows', 'System32', file);
 
-// tools: { keep: where the names of the settings are kept, icon(file), openPath, openAddress, run(file, params), log }
+// tools: { keep: where the names of the settings are kept, icon(file), openPath, showFile, openAddress, run(file, params), log }
 function makeSystemSearch(tools, makeWorker = (data) => new Worker(path.join(__dirname, 'search-worker.js'), { workerData: data })) {
   let worker = null, resting = null, seq = 0, ready = () => {};
   const asked = new Map(); // id -> { resolve, timer }
@@ -84,6 +86,7 @@ function makeSystemSearch(tools, makeWorker = (data) => new Worker(path.join(__d
   }
   // -> opened or not
   async function open(x) {
+    if (x.file && SCRIPT.test(x.file)) return tools.showFile(x.file);
     if (x.file) return !(await tools.openPath(x.file));
     switch (x.kind) {
       case 'page': return (await ask({ page: 'page=' + x.to + (x.at ? '&target=' + x.at : '') })) || tools.openAddress('ms-settings:');
