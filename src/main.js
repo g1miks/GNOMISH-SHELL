@@ -786,6 +786,7 @@ function freeVideoSoon() {
   }, FREE_VIDEO_AFTER_MS);
 }
 
+const dipRect = (r) => screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
 // Windows for the overview, with their on-screen rect in overview-window DIPs (so the
 // renderer can fly each preview out of, and back into, the real window).
 async function windowsForOverview() {
@@ -802,7 +803,7 @@ async function windowsForOverview() {
     w.canEnd = processes.canEnd(w.exe);
     w.icon = await apps.programIcon(w.exe, Math.round(50 * overviewBar().scale()));
     if (w.rect && !w.minimized) {
-      const d = screen.screenToDipRect(null, { x: w.rect.left, y: w.rect.top, width: w.rect.right - w.rect.left, height: w.rect.bottom - w.rect.top });
+      const d = dipRect(w.rect);
       w.rect = { x: d.x - ob.x, y: d.y - ob.y, w: d.width, h: d.height };
       const m = screen.getDisplayMatching(d).bounds; // where it lies on its own monitor, in parts of it
       w.at = { x: (d.x - m.x) / m.width, y: (d.y - m.y) / m.height, w: d.width / m.width, h: d.height / m.height };
@@ -1294,6 +1295,12 @@ function afterGame(hwnd, gen) {
     gameCover.drop();
   }, 400);
 }
+// One that was minimized before the overview came, and is chosen in it: its preview will do for the picture.
+function coverReturning(hwnd) {
+  const t = thumbCache.get(hwnd), mon = overviewBar().phys(), width = mon.right - mon.left, height = mon.bottom - mon.top;
+  const data = nativeImage.createFromDataURL(t.url).resize({ width, height, quality: 'good' }).toBitmap();
+  return gameCover.make(hwnd, { data, width, height }, mon, screen.dipToScreenRect(null, overviewBounds()).y - mon.top);
+}
 // The game is back in front of its picture, which goes once the game draws again.
 const GAME_DRAWS_MS = 150;
 function uncoverGame(hwnd) {
@@ -1377,7 +1384,7 @@ async function fallbackCapture(hwnds, gen) {
 // foreground (Windows refuses SetForegroundWindow to a process that has already lost it —
 // which is what made the wrong window come up before). The overview is always-on-top, so the
 // switch happens unseen under it; the closing animation then flies that window into place.
-const OVERVIEW_CLOSE_MS = 295; // overview.css: until the preview has given way to the window (285), plus a frame
+const OVERVIEW_CLOSE_MS = 305; // overview.css: until the preview has given way to the window (300), plus a frame
 function hideOverview({ restore = true, activate = 0 } = {}) {
   if (!overviewOpen) return Promise.resolve();
   overviewOpen = false;
@@ -1400,9 +1407,13 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
   // A game takes the graphics card for itself the moment it is in front: with it still under the overview, the flight
   // back came down to a dozen frames a second. So it gets the focus as the flight lands. (One that minimized itself has
   // its picture there until then.)
-  const covered = !!target && target === gameCover.game() && overview.isVisible() && win32.isMinimized(target);
+  let covered = !!target && target === gameCover.game() && overview.isVisible() && win32.isMinimized(target);
+  // A minimized window flies to where it will be.
+  const back = target && overview.isVisible() && win32.isMinimized(target) ? win32.restoredRect(target) : null;
+  const mon = overviewBar().phys();
+  const returning = !covered && !!back && thumbCache.has(target) && back.left <= mon.left && back.top <= mon.top && back.right >= mon.right && back.bottom >= mon.bottom;
   if (covered) gameCover.lay(win32.hwndFromBuffer(overview.getNativeWindowHandle())); else gameCover.drop();
-  const late = target && overview.isVisible() && (covered || win32.coversMonitor(target));
+  const late = target && overview.isVisible() && (covered || returning || win32.coversMonitor(target));
   const focusTarget = () => {
     const tf = Date.now();
     const ok = bringForward(target);
@@ -1412,15 +1423,20 @@ function hideOverview({ restore = true, activate = 0 } = {}) {
     syncBars();
     setTimeout(() => dlog('after close: fg=' + win32.foregroundWindow(), 'target=' + target), OVERVIEW_CLOSE_MS + 200);
   };
-  if (target && !late) focusTarget();
   toBars('overview:state', false);
   // Closed before it ever appeared (still collecting windows): nothing to animate.
   if (!overview.isVisible()) {
+    if (target) focusTarget();
     overview.webContents.send('overview:close', { target, instant: true });
     pauseHoverFocus('overview', false);
     return Promise.resolve();
   }
-  overview.webContents.send('overview:close', { target });
+  let place = null;
+  if (back) { const d = dipRect(back), ob = overviewBounds(); place = { x: d.x - ob.x, y: d.y - ob.y, w: d.width, h: d.height }; }
+  // The flight begins meanwhile: bringing a window forward can take some frames.
+  overview.webContents.send('overview:close', { target, place });
+  if (returning && (covered = coverReturning(target))) gameCover.lay(win32.hwndFromBuffer(overview.getNativeWindowHandle()));
+  if (target && !late) focusTarget();
   cancelOverviewHide();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {

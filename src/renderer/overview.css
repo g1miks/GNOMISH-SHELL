@@ -1,7 +1,8 @@
 html.asleep body { display: none; } /* closed: nothing to paint (see sleepSoon in overview.js) */
 /* --glide: for what crosses the screen. It gathers speed first: with --ease-out a full-screen window went a fifth
-   of its way in the first 16 ms and half of it in three frames, which looked like a jump, not a flight. */
-body { background: transparent; --open-ms: 340ms; --close-ms: 250ms; --glide: cubic-bezier(0.3, 0.4, 0.2, 1); --dash-icon: 50px; --app-icon: 72px; }
+   of its way in the first 16 ms and half of it in three frames, which looked like a jump, not a flight.
+   --land: for what flies back to full size. With --glide it crept over its last pixels for a third of the time. */
+body { background: transparent; --open-ms: 340ms; --close-ms: 240ms; --glide: cubic-bezier(0.3, 0.4, 0.2, 1); --land: cubic-bezier(0.35, 0.2, 0.5, 1); --dash-icon: 50px; --app-icon: 72px; }
 
 #bg {
   position: fixed; inset: 0;
@@ -82,8 +83,9 @@ body .win:is(.closing-win, .dragging)::before { opacity: 0; }
    through. The card's own wallpaper fades in as it starts to shrink, so it never replaces the real one in a single frame (see createOverview in main.js). */
 body.pre-open #wallpaper { opacity: 0; }
 /* Back at full size the card, with the previews on it, gives way to the desktop and the windows themselves. All of
-   it as one picture: faded one by one, the wallpaper shone through the previews that lie on it. */
-body.closing #workspace { opacity: 0; transition: transform var(--close-ms) var(--glide), opacity 80ms linear 205ms; }
+   it as one picture: faded one by one, the wallpaper shone through the previews that lie on it. And not before it is
+   there: a little too small yet, it and the window itself were seen side by side. */
+body.closing #workspace { opacity: 0; transition: transform var(--close-ms) var(--land), opacity 66ms linear 234ms; }
 /* Animated (Wallpaper Engine video) wallpaper. The <video> only decodes (hidden); each frame is
    copied to a screen-sized canvas, which is what is shown. A 4K video layer in the card, which is
    scaled every frame while it opens, closes and switches modes, made one frame in ten miss its
@@ -179,7 +181,7 @@ body.closing #strip { transition-duration: 160ms; }
 .win .frame .ph img { width: 50px; height: 50px; opacity: 0.9; }
 .win.minimized .frame { opacity: 0.88; }
 .win.minimized .frame img.thumb { filter: saturate(0.75) brightness(0.85); transition: filter 200ms var(--ease); }
-.win.minimized:hover .frame img.thumb { filter: none; }
+.win.minimized:is(:hover, .selected) .frame img.thumb { filter: none; }
 .win:hover .frame, .win.selected .frame {
   transform: scale(1.025);
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.32), 0 8px 24px rgba(0, 0, 0, 0.55);
@@ -427,13 +429,15 @@ body:not(.settled, .closing) .win .frame { transform: none; transition: none; }
 body:not(.settled) .win :is(.title, .close) { opacity: 0; }
 /* The field takes the focus as the flight starts: its frame glowing up was a repaint of the whole row in every frame. */
 body:not(.settled) :is(#search, #search-icon) { transition: none; }
-body.closing .win { transition-duration: var(--close-ms); }
+body.closing .win { transition-duration: var(--close-ms); transition-timing-function: var(--land); }
 /* No shadows in flight, for the same reason. */
 body:not(.settled) .win .frame { box-shadow: none; }
 body:not(.settled) .win .appicon { filter: none; }
 body.closing .win .frame { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease); }
 body.closing { pointer-events: none; } /* no hover flashes or stray clicks while flying back */
 body.closing #bg, body.closing #dash, body.closing #search-wrap, body.closing #app-grid, body.closing #results { transition-duration: 160ms; }
+/* The backdrop stays until the card covers it: the windows at their full size were seen behind their own small pictures. */
+body.closing:not(.mode-search) #bg { transition: opacity 64ms linear 170ms; }
 
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes dashIn { from { opacity: 0; transform: scale(0.4); } 60% { transform: scale(1.08); } }

@@ -758,12 +758,28 @@ function showTaskbar(originalState) {
 // ---- "Tray" peek: is the user still working with the taskbar we brought up?
 const POINT = koffi.struct('POINT', { x: 'int32', y: 'int32' });
 const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)');
+const GetSystemMetrics = user32.func('int __stdcall GetSystemMetrics(int index)');
 const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
 // The pointer in physical pixels; null where Windows does not say (the lock screen, a UAC prompt).
 function cursorPos() { const p = {}; return GetCursorPos(p) ? p : null; }
 function altHeld() { return GetAsyncKeyState(0x12) < 0; }
 function mouseHeld() { return [1, 2, 4].some((button) => GetAsyncKeyState(button) < 0); }
 const isMinimized = (hwnd) => IsIconic(hwnd);
+const WINDOWPLACEMENT = koffi.struct('WINDOWPLACEMENT', { length: 'uint32', flags: 'uint32', showCmd: 'uint32', min: POINT, max: POINT, normal: RECT });
+const GetWindowPlacement = user32.func('bool __stdcall GetWindowPlacement(intptr hwnd, _Inout_ WINDOWPLACEMENT *p)');
+const WPF_RESTORETOMAXIMIZED = 2;
+// Where a minimized window will be once it is back: its visible frame, physical pixels; null if Windows does not say.
+function restoredRect(hwnd) {
+  const p = { length: koffi.sizeof(WINDOWPLACEMENT) }, at = monitorOfWindow(hwnd);
+  if (!at || !GetWindowPlacement(hwnd, p)) return null;
+  const style = Number(GetWindowLongPtrW(hwnd, GWL_STYLE)), titled = (style & WS_CAPTION) === WS_CAPTION;
+  if (p.flags & WPF_RESTORETOMAXIMIZED) return titled || (style & WS_THICKFRAME) ? at.work : at.mon;
+  const tool = Number(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) & WS_EX_TOOLWINDOW; // the others are counted from the work area
+  const dx = tool ? 0 : at.work.left - at.mon.left, dy = tool ? 0 : at.work.top - at.mon.top;
+  const edge = titled && (style & WS_THICKFRAME) ? GetSystemMetrics(32 /* SM_CXSIZEFRAME */) + GetSystemMetrics(92 /* SM_CXPADDEDBORDER */) - 1 : 0; // what can be taken hold of, unseen
+  const r = p.normal;
+  return { left: r.left + dx + edge, top: r.top + dy, right: r.right + dx - edge, bottom: r.bottom + dy - edge };
+}
 const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr hwnd, _Out_ RECT *rc)');
 const GetAncestor = user32.func('intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)');
 const GA_ROOTOWNER = 3;
@@ -1382,6 +1398,7 @@ module.exports = {
   altHeld,
   mouseHeld,
   isMinimized,
+  restoredRect,
   stopSuperHook,
   explorerTray,
   showTaskbarWindow,

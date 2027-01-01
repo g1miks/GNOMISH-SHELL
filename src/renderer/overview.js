@@ -353,7 +353,15 @@ function coveredBy(target) {
   }
   return covered;
 }
-function closeFlight(target) {
+// place: where a minimized one will be.
+function closeFlight(target, place) {
+  const w = place && state.thumbs[target] && state.windows.find((x) => x.hwnd === target), chosen = w && winEl(target);
+  if (chosen) {
+    const k = geom.W / geom.big.w;
+    Object.assign(w, { minimized: false, rect: place });
+    chosen._real = { x: place.x / k, y: place.y / k, w: place.w / k, h: place.h / k };
+    chosen.classList.remove('minimized');
+  }
   applyStacking(target);
   const covered = coveredBy(target);
   for (const el of $('#windows').children) {
@@ -2154,7 +2162,7 @@ api.on('overview:thumbs', (thumbs) => {
 
 api.on('overview:mode', (mode) => setMode(mode));
 
-api.on('overview:close', ({ target, instant } = {}) => {
+api.on('overview:close', ({ target, instant, place } = {}) => {
   if (sliding) sliding.land();
   // The chosen window is on another workspace, which is on screen already: its windows are what flies.
   const chosen = target && !instant && state.desks && state.all.find((w) => w.hwnd === target);
@@ -2180,7 +2188,7 @@ api.on('overview:close', ({ target, instant } = {}) => {
   body.classList.remove('pre-open');
   body.classList.add('closing');
   setWorkspaceTransform('full');
-  closeFlight(target || 0);
+  closeFlight(target || 0, place);
 });
 
 async function loadApps() {
