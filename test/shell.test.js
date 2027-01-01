@@ -260,3 +260,16 @@ test('workspaces: always one empty at the end, emptied ones go once they are lef
   assert.deepEqual(plan('a', 'a', ''), { remove: [], add: false });
   assert.deepEqual(plan('ab', 'a', ''), { remove: ['b'], add: false });
 });
+
+test('a picture of the screen: black but for a sign in the middle is one, all black is none', { skip: process.platform !== 'win32' }, () => {
+  const win32 = require('../src/win32');
+  const W = 1920, H = 1080, black = () => Buffer.alloc(W * H * 4);
+  const light = (px, x0, y0, w, h) => { for (let y = y0; y < y0 + h; y++) px.fill(0xff, (y * W + x0) * 4, (y * W + x0 + w) * 4); return px; };
+  const { finishBitmap, LIT_ON_SCREEN } = win32;
+  assert.equal(finishBitmap(black(), false, LIT_ON_SCREEN), false);
+  assert.equal(finishBitmap(light(black(), 890, 520, 140, 40), false, LIT_ON_SCREEN), true); // CS2 while it starts
+  // What an app that draws nothing gives of itself: black with a frame one pixel wide.
+  const frame = light(light(black(), 0, 0, W, 1), 0, H - 1, W, 1);
+  for (let y = 0; y < H; y++) { light(frame, 0, y, 1, 1); light(frame, W - 1, y, 1, 1); }
+  assert.equal(finishBitmap(frame), false);
+});

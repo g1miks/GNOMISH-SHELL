@@ -1164,16 +1164,20 @@ function dibHeader(w, h) { // 32-bit top-down
 // GDI leaves the alpha byte at 0: make the picture opaque (one pass over 32-bit words), and say
 // whether it holds anything but black (a handful of sample points: apps that do not draw for
 // PrintWindow give an all-black picture). redFirst: as a canvas wants it (Windows puts blue first), in the same pass.
-function finishBitmap(px, redFirst = false) {
+// LIT_SHARE: an app that draws nothing may still have a light frame around it. The screen shows what there is, however dark.
+const LIT_SHARE = 1 / 150, LIT_ON_SCREEN = 1 / 1300;
+function finishBitmap(px, redFirst = false, needed = LIT_SHARE) {
   const u = new Uint32Array(px.buffer, px.byteOffset, px.length >> 2);
   const n = u.length;
-  let lit = 0;
-  const step = Math.max(1, Math.floor(n / 600));
-  for (let i = 0; i < n; i += step) if (u[i] & 0x00f0f0f0) lit++;
+  // Prime, so that the pixels looked at lie in all the columns. (Every 3456th of a screen 1920 wide lies in five of
+  // them: a game's starting screen, black but for a sign in the middle, passed for no picture.)
+  const step = n > 400000 ? 401 : 31;
+  let lit = 0, seen = 0;
+  for (let i = 0; i < n; i += step, seen++) if (u[i] & 0x00f0f0f0) lit++;
   if (redFirst) for (let i = 0; i < n; i++) { const v = u[i]; u[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff); }
   else for (let i = 0; i < n; i++) u[i] |= 0xff000000;
   finishBitmap.lastLit = lit; // for diagnostics
-  return lit >= 4;
+  return lit > 0 && lit >= seen * needed;
 }
 
 // Returns { data: opaque BGRA Buffer, width, height } cropped to the visible frame, or null.
@@ -1272,7 +1276,7 @@ function captureScreenOf(hwnd, maxWidth = 0, redFirst = false) {
     GdiFlush();
     const px = Buffer.allocUnsafeSlow(tw * th * 4);
     RtlMoveMemory(px, bits[0], px.length);
-    if (!finishBitmap(px, redFirst)) return null;
+    if (!finishBitmap(px, redFirst, LIT_ON_SCREEN)) return null;
     return { data: px, width: tw, height: th };
   } finally {
     DeleteObject(bmp);
@@ -1439,6 +1443,8 @@ module.exports = {
   desktopHost,
   unwatchWindows,
   lastCaptureLit: () => finishBitmap.lastLit,
+  finishBitmap,
+  LIT_ON_SCREEN,
   wakeWindows,
   // Not waited for: Windows answers only once the user has (the question whether to run it as administrator).
   // -> Promise<boolean>
