@@ -147,6 +147,7 @@ function setWorkspaceTransform(kind) {
 function setMode(mode) {
   if (sliding && mode !== 'windows') sliding.land();
   if (mode !== 'windows' && drag) endDrag();
+  if (mode !== state.mode) closeMenu();
   if (mode === 'search' && state.mode !== 'search') state.modeBeforeSearch = state.mode;
   if (state.open && mode !== state.mode && typeof sampleFrames === 'function') sampleFrames(`mode ${state.mode}->${mode}`, 900);
   state.mode = mode;
@@ -1038,7 +1039,9 @@ function renderGrid() {
 }
 
 function goPage(i) {
+  const was = state.page;
   state.page = Math.max(0, Math.min(i, state.pages.length - 1));
+  if (state.page !== was) closeMenu();
   $('#pages').style.transform = `translateX(${-state.page * 100}vw)`;
   [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === state.page));
   farewellSoon(400);
@@ -1066,6 +1069,7 @@ addEventListener('wheel', (e) => {
 
 // ================================================================ search
 function runSearch(raw) {
+  closeMenu(); // what it was asked from is not there any more
   const q = raw.trim().toLowerCase();
   if (!q) { prevResultIds = []; setMode(state.modeBeforeSearch === 'apps' ? 'apps' : 'windows'); return; }
   if (state.mode !== 'search') setMode('search');
@@ -1196,8 +1200,9 @@ let farewellTimer = null;
 
 // Says what is about to be removed by its own name: a shortcut may belong to a bigger program.
 async function askUninstall(x, y, app, icon) {
+  const turn = menuTurn;
   const u = await api.uninstaller(app.id);
-  if (!state.open) return;
+  if (!state.open || turn !== menuTurn) return; // went on to something else meanwhile
   const no = { label: tr('cancel'), run: () => {} };
   openMenu(x, y, u ? [
     { head: tr('uninstallAsk', u.name) }, ...(u.other ? [{ note: tr('uninstallOther', app.name) }] : []), { note: tr(u.quiet ? 'uninstallQuiet' : 'uninstallOpens') },
@@ -1356,7 +1361,9 @@ function openMenu(x, y, items, icon) {
   m.style.top = Math.round(top) + 'px';
   m.style.transformOrigin = `${Math.round(fromX - left)}px ${Math.round(fromY - top)}px`; // grows out of the icon or the click
 }
+let menuTurn = 0;
 function closeMenu() {
+  menuTurn++;
   $('#ctxmenu').hidden = true;
   closeSub();
   document.querySelector('.dash-item.menu-open')?.classList.remove('menu-open');
